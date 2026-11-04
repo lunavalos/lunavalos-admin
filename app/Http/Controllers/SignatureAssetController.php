@@ -3,7 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\SignatureAsset;
-use App\Support\ProfilePhoto;
+use App\Support\SignatureImage;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
@@ -70,14 +70,14 @@ class SignatureAssetController extends Controller implements HasMiddleware
         return back()->with('success', 'Imagen eliminada.');
     }
 
-    /**
-     * Cada apertura de un correo descarga esta imagen: se baja a un tamaño
-     * razonable para correo (2x para pantallas retina). Un logo se ve a
-     * ~150–200 px y un banner a ~600 px.
-     */
+    /** Cada apertura de un correo descarga esta imagen: ver SignatureImage. */
     private function storeOptimized(UploadedFile $file, string $slot, int $clientId): string
     {
-        return ProfilePhoto::store($file, 'email-signatures/assets/' . $clientId, $slot === 'banner' ? 1200 : 600);
+        return SignatureImage::store(
+            $file,
+            'email-signatures/assets/' . $clientId,
+            $slot === 'banner' ? SignatureImage::BANNER : SignatureImage::LOGO
+        );
     }
 
     private function validated(Request $request, bool $fileRequired): array

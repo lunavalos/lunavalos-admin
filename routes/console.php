@@ -1,8 +1,13 @@
 <?php
 
+use App\Models\EmailSignature;
+use App\Models\SignatureAsset;
+use App\Models\SignatureMedia;
+use App\Support\SignatureImage;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
+use Illuminate\Support\Facades\Storage;
 
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
@@ -50,3 +55,71 @@ Artisan::command('signatures:prune-cache', function () {
 })->purpose('Borra la caché vencida de las imágenes de firmas de correo');
 
 Schedule::command('signatures:prune-cache')->dailyAt('04:00');
+
+// Lo subido antes de que existiera SignatureImage se guardó tal cual. Las
+// URLs ya pegadas no cambian: la biblioteca conserva ruta y formato, y logos,
+// banners y fotos se sirven por token (su ruta interna puede cambiar).
+Artisan::command('signatures:optimize-images {--dry-run : Solo muestra cuánto se ahorraría}', function () {
+    $disk = Storage::disk('public');
+    $dryRun = (bool) $this->option('dry-run');
+    $antes = $despues = $optimizadas = 0;
+
+    $optimizar = function (string $path, int $maxSide, bool $keepFormat) use ($disk, $dryRun, &$antes, &$despues, &$optimizadas): ?string {
+        if (! $disk->exists($path)) {
+            return null;
+        }
+
+        $original = $disk->size($path);
+
+        if ($dryRun) {
+            $result = SignatureImage::optimize($disk->path($path), $maxSide, $keepFormat);
+            $nuevo = $result ? strlen($result[0]) : $original;
+            $newPath = $result ? $path : null;
+        } else {
+            $newPath = SignatureImage::optimizeStored($path, $maxSide, $keepFormat);
+            $nuevo = $newPath ? $disk->size($newPath) : $original;
+        }
+
+        $antes += $original;
+        $despues += $nuevo;
+
+        if ($newPath) {
+            $optimizadas++;
+            $this->line(sprintf('  %s: %d KB → %d KB', $path, $original / 1024, $nuevo / 1024));
+        }
+
+        return $newPath;
+    };
+
+    $this->info('Biblioteca de medios');
+    foreach (SignatureMedia::all() as $media) {
+        if ($optimizar($media->file_path, SignatureImage::MEDIA, true) && ! $dryRun) {
+            $info = @getimagesize($disk->path($media->file_path));
+            $media->update(['size' => $disk->size($media->file_path), 'width' => $info[0] ?? null, 'height' => $info[1] ?? null]);
+        }
+    }
+
+    $this->info('Logos y banners');
+    foreach (SignatureAsset::all() as $asset) {
+        $maxSide = $asset->slot === 'banner' ? SignatureImage::BANNER : SignatureImage::LOGO;
+
+        if (($newPath = $optimizar($asset->file_path, $maxSide, false)) && ! $dryRun) {
+            $asset->update(['file_path' => $newPath, 'mime' => $disk->mimeType($newPath)]);
+        }
+    }
+
+    $this->info('Fotos de empleados');
+    foreach (EmailSignature::whereNotNull('photo_path')->get() as $signature) {
+        if (($newPath = $optimizar($signature->photo_path, SignatureImage::PHOTO, false)) && ! $dryRun) {
+            $signature->update(['photo_path' => $newPath]);
+        }
+    }
+
+    $this->info(sprintf(
+        '%s%d imágenes: %d KB → %d KB',
+        $dryRun ? '[simulación] ' : '',
+        $optimizadas,
+        $antes / 1024,
+        $despues / 1024
+    ));
+})->purpose('Optimiza las imágenes de firmas de correo ya subidas');

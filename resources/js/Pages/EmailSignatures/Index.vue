@@ -189,7 +189,7 @@ const missingLogo = computed(() => props.usage.filter(u => u.template_id && !u.h
                         Sin fechas = la de siempre; con fechas = de temporada (gana mientras esté vigente).
                         Si la cuenta maneja varias marcas, sube el logo de cada una a su plantilla; lo que subas para "Todas" se usa cuando una plantilla no tiene uno propio.
                         Usa PNG o JPG con las mismas proporciones que la anterior para que la firma no se descuadre.
-                        Al subirlas se reducen solas (logos a 600 px, banners a 1200 px); los GIF animados se guardan tal cual.
+                        Al subirlas se optimizan solas (logos a 600 px, banners a 1200 px, comprimidas y sin metadatos); los GIF animados se guardan tal cual, procura que pesen menos de 200 KB.
                     </p>
 
                     <div v-if="missingLogo.length" class="mb-4 p-3 rounded-md bg-amber-50 border border-amber-200 text-sm text-amber-800">

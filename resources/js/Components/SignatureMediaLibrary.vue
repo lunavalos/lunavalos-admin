@@ -147,8 +147,8 @@ const kb = (bytes) => (bytes ? `${Math.round(bytes / 1024)} KB` : '');
                 </div>
                 <div class="min-w-0 flex-1">
                     <div class="text-xs font-semibold text-gray-800 dark:text-gray-100 truncate" :title="item.name">{{ item.name }}</div>
-                    <div class="text-[11px] text-gray-500 dark:text-zinc-400">
-                        <span v-if="item.width">{{ item.width }}×{{ item.height }} px · </span>{{ kb(item.size) }}
+                    <div class="text-[11px]" :class="item.size > 200 * 1024 ? 'text-amber-700 font-semibold' : 'text-gray-500 dark:text-zinc-400'">
+                        <span v-if="item.width">{{ item.width }}×{{ item.height }} px · </span>{{ kb(item.size) }}<span v-if="item.size > 200 * 1024"> · pesada para correo</span>
                     </div>
                     <input :value="item.url" readonly @focus="$event.target.select()"
                         class="mt-1 w-full text-[11px] px-1.5 py-0.5 rounded border border-gray-200 dark:border-zinc-700 dark:bg-zinc-900 text-gray-600 dark:text-zinc-300" />

@@ -4,11 +4,11 @@ namespace App\Http\Controllers;
 
 use App\Models\SignatureMedia;
 use App\Models\SignatureTemplate;
+use App\Support\SignatureImage;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Str;
 
 /**
  * Biblioteca de imágenes del editor de plantillas de firma.
@@ -47,11 +47,9 @@ class SignatureMediaController extends Controller
         ]);
 
         $created = collect($request->file('files'))->map(function (UploadedFile $file) use ($data) {
-            $path = $file->storeAs(
-                'signature-media',
-                Str::uuid() . '.' . strtolower($file->guessExtension() ?: $file->getClientOriginalExtension()),
-                'public'
-            );
+            // Sin cambiar formato: la extensión queda en la URL que se pega en
+            // las plantillas, y reemplazar exige que siga siendo la misma.
+            $path = SignatureImage::store($file, 'signature-media', SignatureImage::MEDIA, keepFormat: true);
 
             return SignatureMedia::create([
                 'signature_template_id' => $data['template_id'] ?? null,
@@ -59,7 +57,7 @@ class SignatureMediaController extends Controller
                 'name'                  => $file->getClientOriginalName(),
                 'file_path'             => $path,
                 'created_by'            => Auth::id(),
-                ...$this->fileInfo($file),
+                ...$this->fileInfo($path),
             ])->toLibraryArray();
         });
 
@@ -87,13 +85,9 @@ class SignatureMediaController extends Controller
             ], 422);
         }
 
-        Storage::disk('public')->putFileAs(
-            dirname($signatureMedia->file_path),
-            $file,
-            basename($signatureMedia->file_path)
-        );
+        SignatureImage::replace($file, $signatureMedia->file_path, SignatureImage::MEDIA);
 
-        $signatureMedia->update(['name' => $file->getClientOriginalName(), ...$this->fileInfo($file)]);
+        $signatureMedia->update(['name' => $file->getClientOriginalName(), ...$this->fileInfo($signatureMedia->file_path)]);
 
         return response()->json(['media' => $signatureMedia->toLibraryArray()]);
     }
@@ -136,15 +130,17 @@ class SignatureMediaController extends Controller
             ->where('draft_key', (string) $request->input('draft_key'));
     }
 
-    private function fileInfo(UploadedFile $file): array
+    /** Del archivo ya guardado (optimizado), no del que se subió. */
+    private function fileInfo(string $path): array
     {
-        $info = @getimagesize($file->getRealPath());
+        $disk = Storage::disk('public');
+        $info = @getimagesize($disk->path($path));
 
         return [
-            'mime'   => $file->getMimeType(),
+            'mime'   => $disk->mimeType($path),
             'width'  => $info[0] ?? null,
             'height' => $info[1] ?? null,
-            'size'   => $file->getSize(),
+            'size'   => $disk->size($path),
         ];
     }
 }

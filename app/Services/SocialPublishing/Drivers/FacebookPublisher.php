@@ -3,6 +3,8 @@
 namespace App\Services\SocialPublishing\Drivers;
 
 use App\Models\SocialPostTarget;
+use GuzzleHttp\Psr7\Utils;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Storage;
 
 /**
@@ -125,13 +127,7 @@ class FacebookPublisher extends AbstractPublisher
 
         $subida = $inicio['upload_url'] ?? "https://rupload.facebook.com/video-upload/{$version}/{$videoId}";
 
-        $this->http()
-            ->withHeaders([
-                'Authorization' => "OAuth {$token}",
-                'file_url'      => $url,
-            ])
-            ->post($subida)
-            ->throw();
+        $this->subirArchivoDelReel($subida, $token, $url, $target);
 
         $this->http()->asForm()->post("https://graph.facebook.com/{$version}/{$pageId}/video_reels", [
             'upload_phase' => 'finish',
@@ -147,6 +143,66 @@ class FacebookPublisher extends AbstractPublisher
             'id'  => $videoId,
             'url' => "https://facebook.com/reel/{$videoId}",
         ];
+    }
+
+    /**
+     * Sube el video del reel a rupload.
+     *
+     * Si el archivo está en nuestro disco se mandan los bytes directamente
+     * (`offset` + `file_size`). El modo alojado (`file_url`) obliga a Meta a
+     * descargarlo de nuestro storage y fallaba con 422 FileUrlProcessingError
+     * "Unable to fetch media from URL" cuando su fetcher no lograba bajarlo
+     * (bloqueo de bots, redirecciones, URL no pública), aunque Instagram sí
+     * pudiera. Solo se usa `file_url` si el archivo no está en disco.
+     */
+    private function subirArchivoDelReel(string $subida, string $token, string $url, SocialPostTarget $target): void
+    {
+        $ruta  = $this->rutaDelVideo($target);
+        $disco = Storage::disk('public');
+
+        try {
+            if ($ruta && $disco->exists($ruta)) {
+                $this->http()
+                    ->timeout(300)
+                    ->withHeaders([
+                        'Authorization' => "OAuth {$token}",
+                        'offset'        => '0',
+                        'file_size'     => (string) $disco->size($ruta),
+                    ])
+                    ->withBody(Utils::streamFor($disco->readStream($ruta)), 'application/octet-stream')
+                    ->post($subida)
+                    ->throw();
+
+                return;
+            }
+
+            $this->http()
+                ->withHeaders([
+                    'Authorization' => "OAuth {$token}",
+                    'file_url'      => $url,
+                ])
+                ->post($subida)
+                ->throw();
+        } catch (RequestException $e) {
+            // rupload responde con `debug_info` en vez del `error` habitual de
+            // Graph; el mensaje de la excepción lo trunca justo antes del
+            // código de estado, que es lo único útil.
+            $mensaje = $e->response?->json('debug_info.message')
+                ?? $e->response?->json('error.message');
+
+            if (!$mensaje) {
+                throw $e;
+            }
+
+            throw new \RuntimeException("Facebook no pudo subir el video del reel: {$mensaje}", 0, $e);
+        }
+    }
+
+    private function rutaDelVideo(SocialPostTarget $target): ?string
+    {
+        $primero = $target->post->mediaPrincipal()[0] ?? null;
+
+        return is_array($primero) ? ($primero['path'] ?? null) : $primero;
     }
 
     private function resultado(?string $id): array

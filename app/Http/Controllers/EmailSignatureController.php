@@ -8,7 +8,7 @@ use App\Models\SignatureAsset;
 use App\Models\SignatureTemplate;
 use App\Services\Signatures\SignatureRenderer;
 use App\Services\Signatures\SignatureUsage;
-use App\Support\ProfilePhoto;
+use App\Support\SignatureImage;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controllers\HasMiddleware;
 use Illuminate\Routing\Controllers\Middleware;
@@ -115,7 +115,7 @@ class EmailSignatureController extends Controller implements HasMiddleware
         $signature->created_by = Auth::id();
 
         if ($request->hasFile('photo')) {
-            $signature->photo_path = ProfilePhoto::store($request->file('photo'), 'email-signatures/photos');
+            $signature->photo_path = SignatureImage::store($request->file('photo'), 'email-signatures/photos', SignatureImage::PHOTO);
         }
 
         $signature->save();
@@ -158,7 +158,7 @@ class EmailSignatureController extends Controller implements HasMiddleware
 
         if ($request->hasFile('photo')) {
             $old = $emailSignature->photo_path;
-            $data['photo_path'] = ProfilePhoto::store($request->file('photo'), 'email-signatures/photos');
+            $data['photo_path'] = SignatureImage::store($request->file('photo'), 'email-signatures/photos', SignatureImage::PHOTO);
 
             if ($old) {
                 Storage::disk('public')->delete($old);

@@ -158,6 +158,7 @@ const copyLink = async () => {
                                 class="block text-sm text-gray-700 dark:text-zinc-300" />
                             <button v-if="photoPreview" type="button" @click="removePhoto" class="text-sm text-red-600 dark:text-rose-400">Quitar</button>
                         </div>
+                        <p class="text-xs text-gray-500 dark:text-zinc-400 mt-1">Se optimiza al guardar: se reduce a 300 px y una WebP se convierte a JPG (Outlook no muestra WebP).</p>
                         <p v-if="isEdit && (form.photo || form.remove_photo)" class="text-xs text-amber-700 mt-1">La vista previa se actualiza al guardar.</p>
                         <InputError :message="form.errors.photo" />
                     </div>

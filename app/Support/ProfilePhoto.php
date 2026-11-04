@@ -42,8 +42,8 @@ class ProfilePhoto
     /**
      * Devuelve la ruta relativa dentro del disco `public`.
      *
-     * `$maxSide` permite reutilizarlo para otras imágenes (logos y banners de
-     * firma) con otro tamaño máximo.
+     * `$maxSide` permite reutilizarlo con otro tamaño máximo. Las imágenes de
+     * firmas de correo van por SignatureImage, que además recomprime.
      */
     public static function store(UploadedFile $photo, string $directory = 'profile-photos', int $maxSide = self::MAX_SIDE): string
     {
