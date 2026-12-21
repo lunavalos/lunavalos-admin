@@ -132,6 +132,10 @@ onUnmounted(() => document.removeEventListener('mousedown', handleClickOutsideCl
                               :class="['text-[10px] px-2 py-0.5 rounded-full font-medium', providerColors[a.provider] || 'bg-gray-100']">
                             {{ a.provider }}
                         </span>
+                        <span v-if="c.whatsapp_count > 0"
+                              class="text-[10px] px-2 py-0.5 rounded-full font-medium bg-green-100 text-green-800">
+                            whatsapp
+                        </span>
                     </div>
 
                     <div class="mt-4 grid grid-cols-2 gap-3 pt-3 border-t border-gray-100 dark:border-zinc-800">

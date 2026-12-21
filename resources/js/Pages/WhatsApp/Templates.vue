@@ -156,7 +156,7 @@ const estilosEstado = {
                                     class="mt-1 block text-sm rounded-md border-gray-300 dark:border-zinc-700 dark:bg-zinc-800 text-gray-900 dark:text-gray-100"
                                 >
                                     <option v-for="c in cuentas" :key="c.id" :value="c.id">
-                                        {{ c.name }} — WABA {{ c.waba_id }}
+                                        {{ c.name }}{{ c.clientes?.length && !c.clientes.includes(c.name) ? ` (${c.clientes.join(', ')})` : '' }} — WABA {{ c.waba_id }}
                                     </option>
                                 </select>
                             </label>

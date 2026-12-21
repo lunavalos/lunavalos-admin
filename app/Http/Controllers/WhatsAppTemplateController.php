@@ -62,7 +62,7 @@ class WhatsAppTemplateController extends Controller implements HasMiddleware
 
     public function index(Request $request)
     {
-        $cuentas = $this->cuentasVisibles($request)->with('numbers:id,whatsapp_account_id,display_phone_number')->get();
+        $cuentas = $this->cuentasVisibles($request)->with('numbers:id,whatsapp_account_id,client_id,display_phone_number', 'numbers.client:id,business_name')->get();
 
         $seleccionada = $request->integer('cuenta')
             ? $cuentas->firstWhere('id', $request->integer('cuenta'))
@@ -75,6 +75,10 @@ class WhatsAppTemplateController extends Controller implements HasMiddleware
                 'waba_id' => $c->waba_id,
                 'status'  => $c->status,
                 'numeros' => $c->numbers->pluck('display_phone_number'),
+                // El nombre de la WABA lo pone Meta, y una creada dentro de
+                // nuestro portfolio nace como "LunAvalos Manager" aunque sea de
+                // un cliente. Sin el cliente al lado no se sabe cuál es cuál.
+                'clientes' => $c->numbers->pluck('client.business_name')->filter()->unique()->values(),
             ]),
             'cuentaId'   => $seleccionada?->id,
             'plantillas' => $seleccionada

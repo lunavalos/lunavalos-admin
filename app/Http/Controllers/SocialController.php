@@ -57,9 +57,13 @@ class SocialController extends Controller implements HasMiddleware
         $propio = request()->user()?->client_id;
 
         $clients = Client::query()
-            ->whereHas('socialAccounts')
+            // WhatsApp no es un SocialAccount (ver show()): un cliente que solo
+            // tiene su WABA conectada también tiene que aparecer aquí, o su
+            // tarjeta no existe aunque la conexión haya salido bien.
+            ->where(fn ($q) => $q->whereHas('socialAccounts')->orWhereHas('whatsappNumbers'))
             ->when($propio, fn ($q) => $q->whereKey($propio))
             ->with(['socialAccounts:id,client_id,provider,name,status,avatar_url'])
+            ->withCount(['whatsappNumbers as whatsapp_count' => fn ($q) => $q->where('is_active', true)])
             ->withCount([
                 'socialPosts as scheduled_count' => fn ($q) => $q->where('status', SocialPost::STATUS_SCHEDULED),
                 'socialPosts as published_count' => fn ($q) => $q->where('status', SocialPost::STATUS_PUBLISHED),

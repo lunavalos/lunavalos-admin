@@ -298,6 +298,19 @@ class WhatsAppTemplateTest extends TestCase
         $this->assertNotNull(WhatsAppTemplate::where('name', 'sigue_viva')->first());
     }
 
+    public function test_el_listado_dice_de_que_cliente_es_cada_waba(): void
+    {
+        $cuenta = $this->cuenta();
+        $this->numero($cuenta, Client::create(['business_name' => 'Kronos Logistics']));
+
+        $this->actingAs($this->staff())
+            ->get(route('whatsapp.templates.index'))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->where('cuentas.0.name', 'LunAvalos')
+                ->where('cuentas.0.clientes', ['Kronos Logistics']));
+    }
+
     public function test_sin_el_permiso_no_se_entra_al_modulo(): void
     {
         $cuenta = $this->cuenta();

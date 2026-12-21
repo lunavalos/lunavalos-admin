@@ -6,6 +6,8 @@ use App\Models\Client;
 use App\Models\SocialAccount;
 use App\Models\Ticket;
 use App\Models\User;
+use App\Models\WhatsAppAccount;
+use App\Models\WhatsAppNumber;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
@@ -84,6 +86,27 @@ class SocialClientScopingTest extends TestCase
                 ->has('allClients', 1));
 
         $this->assertDatabaseHas('clients', ['business_name' => $ajeno->business_name]);
+    }
+
+    public function test_un_cliente_solo_con_whatsapp_aparece_en_el_listado(): void
+    {
+        $client = Client::create(['business_name' => 'Kronos Logistics']);
+        $cuenta = WhatsAppAccount::create(['waba_id' => '111', 'name' => 'Kronos', 'access_token' => 't']);
+        WhatsAppNumber::create([
+            'whatsapp_account_id'  => $cuenta->id,
+            'client_id'            => $client->id,
+            'phone_number_id'      => '222',
+            'display_phone_number' => '+52 1 844 000 0000',
+            'is_active'            => true,
+        ]);
+
+        $this->actingAs($this->revisor($client))
+            ->get('/social')
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->has('clients', 1)
+                ->where('clients.0.business_name', 'Kronos Logistics')
+                ->where('clients.0.whatsapp_count', 1));
     }
 
     public function test_el_revisor_no_puede_abrir_otro_cliente(): void
