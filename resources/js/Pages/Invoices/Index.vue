@@ -70,6 +70,7 @@ const statusColors = {
                         <thead class="bg-gray-50 text-xs uppercase text-gray-500">
                             <tr>
                                 <th class="px-4 py-2 text-left">UUID</th>
+                                <th class="px-4 py-2 text-left">Emisor</th>
                                 <th class="px-4 py-2 text-left">Cliente</th>
                                 <th class="px-4 py-2 text-left">Concepto</th>
                                 <th class="px-4 py-2 text-right">Total</th>
@@ -81,6 +82,7 @@ const statusColors = {
                         <tbody class="divide-y">
                             <tr v-for="inv in invoices.data" :key="inv.id">
                                 <td class="px-4 py-2 font-mono text-xs">{{ inv.uuid || inv.folio || `#${inv.id}` }}</td>
+                                <td class="px-4 py-2 text-xs text-gray-600">{{ inv.fiscal_entity?.name || '—' }}<span v-if="inv.series || inv.folio" class="block text-gray-400">{{ inv.series }}{{ inv.folio }}</span></td>
                                 <td class="px-4 py-2">{{ inv.client?.business_name }}</td>
                                 <td class="px-4 py-2 text-gray-600">{{ inv.payment?.concept }}</td>
                                 <td class="px-4 py-2 text-right font-mono">{{ fmtMoney(inv.total) }}</td>
@@ -97,7 +99,7 @@ const statusColors = {
                                 </td>
                             </tr>
                             <tr v-if="!invoices.data.length">
-                                <td colspan="7" class="px-4 py-8 text-center text-gray-400">Sin facturas.</td>
+                                <td colspan="8" class="px-4 py-8 text-center text-gray-400">Sin facturas.</td>
                             </tr>
                         </tbody>
                     </table>

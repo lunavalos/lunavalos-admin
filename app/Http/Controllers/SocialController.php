@@ -301,6 +301,22 @@ class SocialController extends Controller implements HasMiddleware
 
     private function validatePost(Request $request): array
     {
+        $data = $this->validarCamposPost($request);
+
+        // El compositor manda ISO 8601 en UTC, pero Eloquent no convierte zonas
+        // horarias al guardar: si llegara con offset (o sin zona) se guardaría
+        // la hora de pared tal cual. Normalizamos a la zona de la app (UTC)
+        // para que el programador compare contra la hora correcta.
+        if (!empty($data['scheduled_at'])) {
+            $data['scheduled_at'] = Carbon::parse($data['scheduled_at'])
+                ->setTimezone(config('app.timezone'));
+        }
+
+        return $data;
+    }
+
+    private function validarCamposPost(Request $request): array
+    {
         return $request->validate([
             'title'         => 'nullable|string|max:255',
             'body'          => 'nullable|string|max:10000',

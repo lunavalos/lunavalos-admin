@@ -67,10 +67,28 @@ const defaultOptions = () => ({
     cover_timestamp_ms: 1000,
 });
 
+// `datetime-local` trabaja en la hora local del navegador y sin zona horaria,
+// mientras que el servidor guarda en UTC. Sin convertir en ambos sentidos, un
+// post programado a las 15:00 (CDMX) se guardaba como 15:00 UTC —seis horas
+// antes— y salía en la siguiente corrida del programador.
+function utcAInputLocal(iso) {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (isNaN(d)) return '';
+    const pad = n => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function inputLocalAUtc(local) {
+    if (!local) return '';
+    const d = new Date(local);
+    return isNaN(d) ? '' : d.toISOString();
+}
+
 const form = useForm({
     title: props.post?.title || '',
     body: props.post?.body || '',
-    scheduled_at: props.post?.scheduled_at ? props.post.scheduled_at.slice(0, 16) : '',
+    scheduled_at: utcAInputLocal(props.post?.scheduled_at),
     account_ids: props.post?.targets?.map(t => t.social_account_id) || [],
     media: [],
     cover: null,
@@ -361,7 +379,9 @@ function submit(action) {
     const url = props.post
         ? route('social.posts.update', [props.client.id, props.post.id])
         : route('social.posts.store', props.client.id);
-    form.post(url, { forceFormData: true });
+    form
+        .transform(data => ({ ...data, scheduled_at: inputLocalAUtc(data.scheduled_at) }))
+        .post(url, { forceFormData: true });
 }
 
 // ── Accordion state for advanced options ───────────────────────────────────

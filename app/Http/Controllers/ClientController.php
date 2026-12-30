@@ -258,6 +258,7 @@ class ClientController extends Controller implements HasMiddleware
             'agencies' => \App\Models\Agency::orderBy('name')->get(),
             'taxRegimes' => config('sat.tax_regimes'),
             'cfdiUses' => config('sat.cfdi_uses'),
+            'fiscalEntities' => \App\Models\FiscalEntity::where('is_active', true)->orderBy('name')->get(['id', 'name', 'rfc', 'tax_regime']),
         ]);
     }
 
@@ -298,6 +299,7 @@ class ClientController extends Controller implements HasMiddleware
             'vault_credentials' => 'nullable|array',
             'rfc' => 'nullable|string|max:20',
             'tax_regime' => ['nullable', \Illuminate\Validation\Rule::in(array_keys(config('sat.tax_regimes')))],
+            'fiscal_entity_id' => 'nullable|exists:fiscal_entities,id',
             'cfdi_use' => ['nullable', \Illuminate\Validation\Rule::in(array_keys(config('sat.cfdi_uses')))],
             'tax_zip_code' => 'nullable|string|max:10',
             'fiscal_address' => 'nullable|string|max:255',
@@ -453,6 +455,7 @@ class ClientController extends Controller implements HasMiddleware
             'agencies'           => \App\Models\Agency::orderBy('name')->get(),
             'taxRegimes'         => config('sat.tax_regimes'),
             'cfdiUses'           => config('sat.cfdi_uses'),
+            'fiscalEntities'     => \App\Models\FiscalEntity::where('is_active', true)->orderBy('name')->get(['id', 'name', 'rfc', 'tax_regime']),
             'signatureTemplates' => \App\Models\SignatureTemplate::where('is_active', true)->get(['id', 'name', 'fields', 'is_private']),
             'signatureUsage'     => app(\App\Services\Signatures\SignatureUsage::class)->forClient($client),
         ]);
@@ -495,6 +498,7 @@ class ClientController extends Controller implements HasMiddleware
             'vault_credentials' => 'nullable|array',
             'rfc' => 'nullable|string|max:20',
             'tax_regime' => ['nullable', \Illuminate\Validation\Rule::in(array_keys(config('sat.tax_regimes')))],
+            'fiscal_entity_id' => 'nullable|exists:fiscal_entities,id',
             'cfdi_use' => ['nullable', \Illuminate\Validation\Rule::in(array_keys(config('sat.cfdi_uses')))],
             'tax_zip_code' => 'nullable|string|max:10',
             'fiscal_address' => 'nullable|string|max:255',

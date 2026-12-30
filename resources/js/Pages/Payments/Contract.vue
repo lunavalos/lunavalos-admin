@@ -3,6 +3,7 @@ import { useMoney } from '@/Composables/useMoney';
 import { ref, computed } from 'vue';
 import { Head, Link, router, useForm } from '@inertiajs/vue3';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
+import Modal from '@/Components/Modal.vue';
 
 const props = defineProps({
     contract:       { type: Object, required: true },
@@ -11,6 +12,7 @@ const props = defineProps({
     totals:         { type: Object, default: () => ({}) },
     paymentMethods: { type: Array,  default: () => [] },
     types:          { type: Array,  default: () => [] },
+    issuers:        { type: Array,  default: () => [] },
 });
 
 const { fmt: _fmtMoney } = useMoney();
@@ -35,8 +37,11 @@ const methodLabel = (m) => ({
 // Invoice por payment_id (para mostrar UUID en el mismo row).
 const invoiceByPaymentId = computed(() => {
     const map = {};
+    // Un intento con error no bloquea reintentar; si hay uno vigente, ese manda.
     for (const inv of props.invoices) {
-        if (inv.client_payment_id) map[inv.client_payment_id] = inv;
+        if (!inv.client_payment_id || inv.status === 'error') continue;
+        const prev = map[inv.client_payment_id];
+        if (!prev || inv.status === 'issued') map[inv.client_payment_id] = inv;
     }
     return map;
 });
@@ -116,13 +121,71 @@ const canInvoice = (p) => {
     return ['programado', 'registrado', 'conciliado'].includes(p.status);
 };
 
+// ----- Modal Facturar (multiemisor) -----
+// El monto del pago es el subtotal: encima va IVA 16 % y, si el cliente es
+// persona moral, las retenciones del régimen del emisor. Misma regla que
+// App\Services\Facturama\CfdiTaxes (el servidor recalcula al timbrar).
+const invoiceTarget = ref(null);
+const invoiceIssuer = ref('');
+const invoiceMethod = ref('PUE');
 const issueInvoice = (p) => {
     if (! canInvoice(p)) return;
-    const msg = p.status === 'programado'
-        ? `¿Emitir CFDI por adelantado para «${p.concept}»? El pago quedará marcado como facturado; cuando recibas el depósito podrás registrarlo y conciliarlo.`
-        : `¿Emitir CFDI para «${p.concept}»? El cliente debe tener RFC, código postal y régimen fiscal capturados.`;
-    if (! confirm(msg)) return;
-    router.post(route('invoices.issueForPayment', p.id), {}, { preserveScroll: true });
+    invoiceTarget.value = p;
+    invoiceMethod.value = 'PUE';
+    invoiceIssuer.value = props.contract.client?.fiscal_entity_id ?? (props.issuers.length === 1 ? props.issuers[0].id : '');
+};
+const selectedIssuer = computed(() => props.issuers.find(i => i.id === invoiceIssuer.value) || null);
+const invoiceTaxes = computed(() => {
+    const p = invoiceTarget.value;
+    if (!p) return null;
+    const sub = Math.round(Number(p.amount) * 100);
+    const iva = Math.round(sub * 0.16);
+    const moral = (props.contract.client?.rfc || '').trim().length === 12;
+    const regime = selectedIssuer.value?.tax_regime;
+    let isr = 0, ivaRet = 0;
+    if (moral && regime === '626') isr = Math.round(sub * 0.0125);
+    if (moral && regime === '612') { isr = Math.round(sub * 0.10); ivaRet = Math.round(sub * 0.106667); }
+    return { sub: sub / 100, iva: iva / 100, isr: isr / 100, ivaRet: ivaRet / 100, total: (sub + iva - isr - ivaRet) / 100 };
+});
+const issuerProblem = computed(() => {
+    const i = selectedIssuer.value;
+    if (!i) return 'Escoge con qué RFC se factura.';
+    if (!i.csd_uploaded_at) return `«${i.name}» todavía no sube su CSD a Facturama (Bancos → Emisores).`;
+    if (!i.tax_zip_code) return `Falta el código postal fiscal de «${i.name}».`;
+    return null;
+});
+const issuing = ref(false);
+const submitInvoice = () => {
+    const p = invoiceTarget.value;
+    issuing.value = true;
+    router.post(route('invoices.issueForPayment', p.id), { fiscal_entity_id: invoiceIssuer.value, payment_method: invoiceMethod.value }, {
+        preserveScroll: true,
+        onSuccess: () => { invoiceTarget.value = null; },
+        onFinish: () => { issuing.value = false; },
+    });
+};
+
+// ----- Modal Complemento de pago (REP) -----
+const paymentForms = { '03': 'Transferencia', '01': 'Efectivo', '02': 'Cheque', '04': 'Tarjeta de crédito', '28': 'Tarjeta de débito' };
+const complementTarget = ref(null);
+const complementForm = useForm({ amount: '', payment_date: '', payment_form: '03' });
+const openComplement = (inv) => {
+    complementTarget.value = inv;
+    const p = inv.complement_proposal || {};
+    complementForm.amount = p.amount ?? inv.balance;
+    complementForm.payment_date = p.date ?? new Date().toISOString().slice(0, 10);
+    complementForm.payment_form = p.form ?? '03';
+    complementForm.clearErrors();
+};
+const submitComplement = () => {
+    complementForm.post(route('invoices.complements.store', complementTarget.value.id), {
+        preserveScroll: true,
+        onSuccess: () => { complementTarget.value = null; },
+    });
+};
+const cancelComplement = (c) => {
+    if (!confirm(`¿Cancelar ante el SAT el complemento ${c.series}${c.folio}? La factura vuelve a deber ese monto.`)) return;
+    router.post(route('complements.cancel', c.id), {}, { preserveScroll: true });
 };
 
 // Solicitud de pago / recibo (PDF en la moneda original del pago).
@@ -229,6 +292,19 @@ const paymentReceiptUrl = (p) => route('payments.receipt', p.id);
                                                        :href="route('invoices.download', { invoice: invoiceByPaymentId[p.id].id, type: 'xml' })"
                                                        class="text-blue-600 hover:underline">XML</a>
                                                 </div>
+                                                <template v-if="invoiceByPaymentId[p.id].payment_method === 'PPD'">
+                                                    <div class="mt-1 text-[11px]" :class="invoiceByPaymentId[p.id].balance > 0 ? 'text-amber-700' : 'text-emerald-700'">
+                                                        PPD · {{ invoiceByPaymentId[p.id].balance > 0 ? 'saldo ' + fmtMoney(invoiceByPaymentId[p.id].balance) : 'pagada' }}
+                                                    </div>
+                                                    <div v-for="c in invoiceByPaymentId[p.id].complements" :key="c.id" class="text-[11px] text-gray-600" :class="{ 'line-through': c.status === 'canceled' }">
+                                                        REP {{ c.series }}{{ c.folio }} · {{ fmtMoney(c.amount) }}
+                                                        <a v-if="c.pdf_path && c.status === 'issued'" :href="route('complements.download', { complement: c.id, type: 'pdf' })" class="text-rose-600 hover:underline">PDF</a>
+                                                        <a v-if="c.xml_path && c.status === 'issued'" :href="route('complements.download', { complement: c.id, type: 'xml' })" class="text-blue-600 hover:underline">XML</a>
+                                                        <button v-if="c.status === 'issued'" @click="cancelComplement(c)" class="text-gray-400 hover:text-rose-600">cancelar</button>
+                                                    </div>
+                                                    <button v-if="invoiceByPaymentId[p.id].complement_proposal" @click="openComplement(invoiceByPaymentId[p.id])"
+                                                        class="mt-1 text-[11px] font-semibold text-white bg-purple-700 rounded px-2 py-0.5">Emitir complemento</button>
+                                                </template>
                                             </template>
                                             <span v-else class="text-gray-400">—</span>
                                         </td>
@@ -381,5 +457,79 @@ const paymentReceiptUrl = (p) => route('payments.receipt', p.id);
                 </form>
             </div>
         </div>
+        <!-- Modal Facturar -->
+        <Modal :show="!!invoiceTarget" @close="invoiceTarget = null" max-width="lg">
+            <div v-if="invoiceTarget" class="p-6 space-y-4">
+                <div>
+                    <h3 class="font-semibold text-lg">Emitir CFDI</h3>
+                    <p class="text-sm text-gray-500">{{ invoiceTarget.concept }} · {{ contract.client?.legal_name || contract.client?.business_name }} ({{ contract.client?.rfc || 'sin RFC' }})</p>
+                    <p v-if="invoiceTarget.status === 'programado'" class="text-xs text-amber-700 mt-1">Es por adelantado: el pago quedará facturado y, cuando llegue el depósito, lo concilias.</p>
+                </div>
+                <div>
+                    <label class="block text-xs font-medium text-gray-600">Emisor</label>
+                    <select v-model="invoiceIssuer" class="mt-1 w-full rounded border-gray-300 text-sm">
+                        <option value="">Escoge el RFC con que se factura…</option>
+                        <option v-for="i in issuers" :key="i.id" :value="i.id">{{ i.name }} · {{ i.rfc }} ({{ i.tax_regime }})</option>
+                    </select>
+                    <p v-if="contract.client?.fiscal_entity_id && invoiceIssuer !== contract.client.fiscal_entity_id" class="text-xs text-amber-700 mt-1">No es el emisor predeterminado de este cliente.</p>
+                    <p v-if="!issuers.length" class="text-xs text-rose-600 mt-1">No hay emisores dados de alta (Bancos → Emisores).</p>
+                </div>
+                <div>
+                    <label class="block text-xs font-medium text-gray-600">Método de pago</label>
+                    <select v-model="invoiceMethod" class="mt-1 w-full rounded border-gray-300 text-sm">
+                        <option value="PUE">PUE — en una sola exhibición</option>
+                        <option value="PPD" :disabled="invoiceTarget.status !== 'programado'">PPD — a crédito (se cobra después, lleva complemento de pago)</option>
+                    </select>
+                    <p v-if="invoiceMethod === 'PPD'" class="text-xs text-gray-500 mt-1">Cuando llegue el depósito, aquí mismo aparecerá «Emitir complemento».</p>
+                </div>
+                <table v-if="invoiceTaxes" class="w-full text-sm">
+                    <tbody>
+                        <tr><td class="py-0.5 text-gray-600">Subtotal</td><td class="text-right">{{ fmtMoney(invoiceTaxes.sub) }}</td></tr>
+                        <tr><td class="py-0.5 text-gray-600">IVA 16 %</td><td class="text-right">{{ fmtMoney(invoiceTaxes.iva) }}</td></tr>
+                        <tr v-if="invoiceTaxes.ivaRet"><td class="py-0.5 text-gray-600">IVA retenido (2/3)</td><td class="text-right">−{{ fmtMoney(invoiceTaxes.ivaRet) }}</td></tr>
+                        <tr v-if="invoiceTaxes.isr"><td class="py-0.5 text-gray-600">ISR retenido ({{ selectedIssuer?.tax_regime === '626' ? '1.25' : '10' }} %)</td><td class="text-right">−{{ fmtMoney(invoiceTaxes.isr) }}</td></tr>
+                        <tr class="border-t font-semibold"><td class="py-1">Total a cobrar</td><td class="text-right">{{ fmtMoney(invoiceTaxes.total) }}</td></tr>
+                    </tbody>
+                </table>
+                <p v-if="issuerProblem" class="text-sm text-rose-600">{{ issuerProblem }}</p>
+                <p v-if="$page.props.errors.invoice" class="text-sm text-rose-700 bg-rose-50 rounded p-3">{{ $page.props.errors.invoice }}</p>
+                <div class="flex justify-end gap-2">
+                    <button @click="invoiceTarget = null" class="px-4 py-2 text-sm text-gray-600">Cancelar</button>
+                    <button @click="submitInvoice" :disabled="!!issuerProblem || issuing" class="px-4 py-2 rounded bg-purple-700 text-white text-sm disabled:opacity-40">
+                        {{ issuing ? 'Timbrando…' : 'Timbrar CFDI' }}
+                    </button>
+                </div>
+            </div>
+        </Modal>
+        <!-- Modal Complemento de pago -->
+        <Modal :show="!!complementTarget" @close="complementTarget = null" max-width="md">
+            <form v-if="complementTarget" @submit.prevent="submitComplement" class="p-6 space-y-3">
+                <h3 class="font-semibold text-lg">Complemento de pago</h3>
+                <p class="text-sm text-gray-500">Factura {{ complementTarget.series }}{{ complementTarget.folio }} · total {{ fmtMoney(complementTarget.total) }} · saldo {{ fmtMoney(complementTarget.balance) }}</p>
+                <div>
+                    <label class="block text-xs font-medium text-gray-600">Monto pagado (lo que llegó al banco)</label>
+                    <input v-model="complementForm.amount" type="number" step="0.01" min="0.01" :max="complementTarget.balance" class="mt-1 w-full rounded border-gray-300 text-sm" />
+                    <p v-if="Number(complementForm.amount) < complementTarget.balance" class="text-xs text-amber-700 mt-1">Parcialidad: quedará un saldo de {{ fmtMoney(complementTarget.balance - Number(complementForm.amount || 0)) }}.</p>
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-xs font-medium text-gray-600">Fecha del pago</label>
+                        <input v-model="complementForm.payment_date" type="date" class="mt-1 w-full rounded border-gray-300 text-sm" />
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-gray-600">Forma de pago</label>
+                        <select v-model="complementForm.payment_form" class="mt-1 w-full rounded border-gray-300 text-sm">
+                            <option v-for="(label, code) in paymentForms" :key="code" :value="code">{{ code }} — {{ label }}</option>
+                        </select>
+                    </div>
+                </div>
+                <p v-for="(e, k) in complementForm.errors" :key="k" class="text-xs text-rose-600">{{ e }}</p>
+                <p v-if="$page.props.errors.complement" class="text-sm text-rose-700 bg-rose-50 rounded p-3">{{ $page.props.errors.complement }}</p>
+                <div class="flex justify-end gap-2 pt-2">
+                    <button type="button" @click="complementTarget = null" class="px-4 py-2 text-sm text-gray-600">Cancelar</button>
+                    <button type="submit" :disabled="complementForm.processing" class="px-4 py-2 rounded bg-purple-700 text-white text-sm">{{ complementForm.processing ? 'Timbrando…' : 'Timbrar complemento' }}</button>
+                </div>
+            </form>
+        </Modal>
     </AuthenticatedLayout>
 </template>

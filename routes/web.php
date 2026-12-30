@@ -125,6 +125,47 @@ Route::middleware('auth')->group(function () {
     Route::post('payments/{payment}/invoice',                    [\App\Http\Controllers\InvoiceController::class, 'issueForPayment'])->name('invoices.issueForPayment');
     Route::post('invoices/{invoice}/cancel',                     [\App\Http\Controllers\InvoiceController::class, 'cancel'])->name('invoices.cancel');
     Route::get('invoices/{invoice}/download/{type}',             [\App\Http\Controllers\InvoiceController::class, 'download'])->whereIn('type', ['pdf', 'xml'])->name('invoices.download');
+    Route::post('invoices/{invoice}/complements',                [\App\Http\Controllers\InvoiceController::class, 'issueComplement'])->name('invoices.complements.store');
+    Route::post('complements/{complement}/cancel',               [\App\Http\Controllers\InvoiceController::class, 'cancelComplement'])->name('complements.cancel');
+    Route::get('complements/{complement}/download/{type}',       [\App\Http\Controllers\InvoiceController::class, 'downloadComplement'])->whereIn('type', ['pdf', 'xml'])->name('complements.download');
+
+    // Bancos: emisores (multiemisor), cuentas, estados de cuenta y conciliación
+    // de depósitos contra la cobranza. Solo administradores (gate manage-banking).
+    Route::prefix('banking')->name('banking.')->group(function () {
+        Route::get('/',                         [\App\Http\Controllers\BankingController::class, 'index'])->name('index');
+        Route::post('entities',                 [\App\Http\Controllers\BankingController::class, 'storeEntity'])->name('entities.store');
+        Route::put('entities/{entity}',         [\App\Http\Controllers\BankingController::class, 'updateEntity'])->name('entities.update');
+        Route::post('entities/{entity}/csd',    [\App\Http\Controllers\BankingController::class, 'uploadCsd'])->name('entities.csd');
+        Route::post('entities/csd-sync',        [\App\Http\Controllers\BankingController::class, 'syncCsds'])->name('entities.csd-sync');
+        Route::post('entities/{entity}/fiel',   [\App\Http\Controllers\BankingController::class, 'uploadFiel'])->name('entities.fiel');
+        Route::delete('entities/{entity}/fiel', [\App\Http\Controllers\BankingController::class, 'removeFiel'])->name('entities.fiel.destroy');
+        Route::post('entities/{entity}/sat-auto', [\App\Http\Controllers\BankingController::class, 'toggleSatAuto'])->name('entities.sat-auto');
+
+        // Facturas recibidas (proveedores) y descarga masiva del SAT
+        Route::get('received',                            [\App\Http\Controllers\ReceivedInvoiceController::class, 'index'])->name('received.index');
+        Route::post('received/upload',                    [\App\Http\Controllers\ReceivedInvoiceController::class, 'upload'])->name('received.upload');
+        Route::post('received/sat',                       [\App\Http\Controllers\ReceivedInvoiceController::class, 'requestSat'])->name('received.sat');
+        Route::post('received/sat/{satRequest}/check',    [\App\Http\Controllers\ReceivedInvoiceController::class, 'checkSat'])->name('received.sat.check');
+        Route::post('received/{invoice}/link',            [\App\Http\Controllers\ReceivedInvoiceController::class, 'link'])->name('received.link');
+        Route::delete('received/{invoice}/link/{movement}', [\App\Http\Controllers\ReceivedInvoiceController::class, 'unlink'])->name('received.unlink');
+        Route::post('received/{invoice}/status',          [\App\Http\Controllers\ReceivedInvoiceController::class, 'setStatus'])->name('received.status');
+        Route::get('received/{invoice}/xml',              [\App\Http\Controllers\ReceivedInvoiceController::class, 'xml'])->name('received.xml');
+
+        // Cuentas por cobrar
+        Route::get('receivables',                         [\App\Http\Controllers\ReceivablesController::class, 'index'])->name('receivables');
+        Route::post('accounts',                 [\App\Http\Controllers\BankingController::class, 'storeAccount'])->name('accounts.store');
+        Route::put('accounts/{account}',        [\App\Http\Controllers\BankingController::class, 'updateAccount'])->name('accounts.update');
+        Route::post('imports',                  [\App\Http\Controllers\BankingController::class, 'import'])->name('imports.store');
+        Route::post('imports/{import}/undo',    [\App\Http\Controllers\BankingController::class, 'undoImport'])->name('imports.undo');
+        Route::get('template.csv',              [\App\Http\Controllers\BankingController::class, 'template'])->name('template');
+
+        Route::get('reconcile',                         [\App\Http\Controllers\BankReconciliationController::class, 'index'])->name('reconcile');
+        Route::post('movements/confirm-suggested',      [\App\Http\Controllers\BankReconciliationController::class, 'confirmSuggested'])->name('movements.confirm-suggested');
+        Route::post('movements/{movement}/confirm',     [\App\Http\Controllers\BankReconciliationController::class, 'confirm'])->name('movements.confirm');
+        Route::post('movements/{movement}/undo',        [\App\Http\Controllers\BankReconciliationController::class, 'undo'])->name('movements.undo');
+        Route::post('movements/{movement}/ignore',      [\App\Http\Controllers\BankReconciliationController::class, 'ignore'])->name('movements.ignore');
+        Route::post('movements/{movement}/restore',     [\App\Http\Controllers\BankReconciliationController::class, 'restore'])->name('movements.restore');
+    });
 
     Route::resource('quotes', \App\Http\Controllers\QuoteController::class);
     Route::post('quotes/{quote}/status', [\App\Http\Controllers\QuoteController::class, 'updateStatus'])->name('quotes.status');

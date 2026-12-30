@@ -10,6 +10,7 @@ class Invoice extends Model
     protected $fillable = [
         'client_id',
         'contract_id',
+        'fiscal_entity_id',
         'client_payment_id',
         'issued_by_user_id',
         'facturama_id',
@@ -59,5 +60,16 @@ class Invoice extends Model
     public function client(): BelongsTo        { return $this->belongsTo(Client::class); }
     public function contract(): BelongsTo      { return $this->belongsTo(Contract::class); }
     public function payment(): BelongsTo       { return $this->belongsTo(ClientPayment::class, 'client_payment_id'); }
+    public function fiscalEntity(): BelongsTo  { return $this->belongsTo(FiscalEntity::class); }
+    public function complements(): \Illuminate\Database\Eloquent\Relations\HasMany { return $this->hasMany(PaymentComplement::class); }
+
+    /** Lo que falta por cobrar de una PPD: total menos complementos vigentes. */
+    public function outstandingBalance(): float
+    {
+        $paid = (float) $this->complements()->where('status', 'issued')->sum('amount');
+
+        return round(max(0, (float) $this->total - $paid), 2);
+    }
+
     public function issuedBy(): BelongsTo      { return $this->belongsTo(User::class, 'issued_by_user_id'); }
 }

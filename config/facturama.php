@@ -8,6 +8,10 @@
  *  - 'production' -> https://api.facturama.mx/
  *
  * Credenciales: api_user / api_password de Facturama (HTTP Basic).
+ *
+ * Modalidad: API Multiemisor (api-lite). Los emisores —RFC, régimen, CP y
+ * serie— viven en la tabla `fiscal_entities` (Bancos → Emisores), y cada uno
+ * sube ahí su CSD. Ver App\Actions\Invoices\IssueInvoiceForPayment.
  */
 
 return [
@@ -21,7 +25,8 @@ return [
     'api_user'     => env('FACTURAMA_API_USER'),
     'api_password' => env('FACTURAMA_API_PASSWORD'),
 
-    // Datos del emisor para snapshot del CFDI (override desde Settings si aplica).
+    // LEGADO (emisor único). Ya no se usa para timbrar: los emisores están en
+    // `fiscal_entities`. Se conserva solo como referencia de facturas viejas.
     'issuer' => [
         'rfc'              => env('FACTURAMA_ISSUER_RFC'),
         'name'             => env('FACTURAMA_ISSUER_NAME'),

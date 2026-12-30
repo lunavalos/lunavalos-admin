@@ -57,6 +57,10 @@ class AppServiceProvider extends ServiceProvider
             }
         });
 
+        // Bancos y conciliación: solo administradores. Para el resto la gate
+        // dice que no; el admin pasa por el Gate::before de arriba.
+        Gate::define('manage-banking', fn ($user) => (bool) $user->isAdmin());
+
         // Registrar provider de Socialite para TikTok (paquete socialiteproviders/tiktok)
         if (class_exists(\SocialiteProviders\Manager\SocialiteWasCalled::class)) {
             \Illuminate\Support\Facades\Event::listen(

@@ -48,6 +48,7 @@ class Client extends Model
         'briefing_current_emails',
         'vault_credentials',
         'rfc',
+        'fiscal_entity_id',
         'tax_regime',
         'cfdi_use',
         'tax_zip_code',
@@ -97,6 +98,12 @@ class Client extends Model
     ];
 
     /** The primary (legacy) single user linked to this client via clients.user_id */
+    /** Con qué emisor (RFC propio) se le factura por omisión. */
+    public function fiscalEntity(): \Illuminate\Database\Eloquent\Relations\BelongsTo
+    {
+        return $this->belongsTo(FiscalEntity::class);
+    }
+
     public function user()
     {
         return $this->belongsTo(User::class);

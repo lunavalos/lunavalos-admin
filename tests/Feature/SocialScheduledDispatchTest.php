@@ -4,9 +4,13 @@ namespace Tests\Feature;
 
 use App\Jobs\PublishSocialPostJob;
 use App\Models\Client;
+use App\Models\SocialAccount;
 use App\Models\SocialPost;
+use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Queue;
+use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 /**
@@ -68,5 +72,44 @@ class SocialScheduledDispatchTest extends TestCase
         $this->artisan('social:dispatch-scheduled')->assertSuccessful();
 
         Queue::assertPushed(PublishSocialPostJob::class, 1);
+    }
+
+    /**
+     * El compositor usa `datetime-local` (hora local, sin zona). Antes esa hora
+     * se guardaba como si fuera UTC: programar a las 15:00 de CDMX quedaba seis
+     * horas antes y el post salía en la siguiente corrida del comando.
+     */
+    public function test_la_hora_programada_con_zona_horaria_se_guarda_en_utc(): void
+    {
+        Queue::fake();
+        Carbon::setTestNow('2026-12-21 16:00:00'); // 10:00 en CDMX
+
+        $user = User::factory()->create(['client_id' => null, 'email_verified_at' => now()]);
+        $user->assignRole(Role::findOrCreate(config('roles.admin'), 'web'));
+
+        $client  = Client::create(['business_name' => 'Demo']);
+        $account = SocialAccount::create([
+            'client_id' => $client->id, 'provider' => 'facebook',
+            'provider_user_id' => '1', 'name' => 'FB', 'access_token' => 'tok',
+        ]);
+
+        $this->actingAs($user)
+            ->post("/social/clients/{$client->id}/posts", [
+                'account_ids'  => [$account->id],
+                'action'       => 'schedule',
+                'body'         => 'Para la tarde',
+                'scheduled_at' => '2026-12-21T15:00:00-06:00', // 21:00 UTC
+            ])
+            ->assertRedirect();
+
+        $post = SocialPost::firstOrFail();
+        $this->assertSame('2026-12-21 21:00:00', $post->getRawOriginal('scheduled_at'));
+
+        $this->artisan('social:dispatch-scheduled')->assertSuccessful();
+
+        Queue::assertNothingPushed();
+        $this->assertSame(SocialPost::STATUS_SCHEDULED, $post->fresh()->status);
+
+        Carbon::setTestNow();
     }
 }

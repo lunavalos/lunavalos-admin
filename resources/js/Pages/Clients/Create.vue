@@ -25,6 +25,10 @@ const props = defineProps({
         type: Array,
         default: () => []
     },
+    fiscalEntities: {
+        type: Array,
+        default: () => []
+    },
     taxRegimes: {
         type: Object,
         default: () => ({})
@@ -104,6 +108,7 @@ const form = useForm({
     legal_name: props.quote_data?.legal_name || '',
     rfc: props.quote_data?.rfc || '',
     tax_regime: props.quote_data?.tax_regime || '',
+    fiscal_entity_id: '',
     cfdi_use: props.quote_data?.cfdi_use || '',
     tax_zip_code: props.quote_data?.tax_zip_code || '',
     fiscal_address: props.quote_data?.fiscal_address || '',
@@ -396,6 +401,20 @@ const submit = () => {
                                     placeholder="Ej. 25000"
                                 />
                                 <InputError class="mt-2" :message="form.errors.tax_zip_code" />
+                            </div>
+                            <div>
+                                <InputLabel for="fiscal_entity_id" value="Se le factura con (emisor)" class="font-bold text-gray-700 dark:text-gray-300" />
+                                <select
+                                    id="fiscal_entity_id"
+                                    class="mt-1 block w-full border-gray-300 dark:border-zinc-800 focus:border-indigo-500 rounded-md bg-white dark:bg-zinc-950 text-gray-900 dark:text-gray-100"
+                                    v-model="form.fiscal_entity_id"
+                                >
+                                    <option value="">Sin asignar</option>
+                                    <option v-for="e in props.fiscalEntities" :key="e.id" :value="e.id">
+                                        {{ e.name }} · {{ e.rfc }} ({{ e.tax_regime }})
+                                    </option>
+                                </select>
+                                <InputError class="mt-2" :message="form.errors.fiscal_entity_id" />
                             </div>
                             <div>
                                 <InputLabel for="tax_regime" value="Régimen Fiscal" class="font-bold text-gray-700 dark:text-gray-300" />

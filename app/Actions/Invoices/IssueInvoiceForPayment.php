@@ -2,36 +2,51 @@
 
 namespace App\Actions\Invoices;
 
+use App\Models\Client;
 use App\Models\ClientPayment;
+use App\Models\FiscalEntity;
 use App\Models\Invoice;
 use App\Models\User;
+use App\Services\Facturama\CfdiTaxes;
 use App\Services\Facturama\FacturamaClient;
 use App\Support\Money\CurrencyService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 
 /**
- * Emite un CFDI 4.0 de Ingreso (PUE) a partir de un ClientPayment.
- * Persiste el resultado en `invoices` y guarda XML/PDF en el disco 'public'.
+ * Emite un CFDI 4.0 de Ingreso (PUE o PPD) a partir de un ClientPayment, con
+ * Facturama Multiemisor: el emisor es una de las razones sociales propias
+ * (fiscal_entities) y Facturama sella con el CSD que ese RFC subió.
  *
- * Multi-moneda:
- *  - Política del proyecto: los CFDIs se emiten siempre en MXN
- *    (config('currencies.cfdi_currency')).
- *  - Si el pago está en otra moneda, convertimos el importe a MXN usando el
- *    `exchange_rate` snapshot guardado en el propio pago (mismo día del cobro).
- *    Si por alguna razón no existe snapshot, se calcula con CurrencyService.
- *  - Guardamos `original_currency` y `original_amount` en la factura para
- *    auditoría. La factura queda en `currency = MXN`.
+ *  - Emisor: el que se escoge al timbrar o, si no, el predeterminado del cliente.
+ *  - Montos: el monto del pago es el **subtotal** (antes de IVA). Encima va
+ *    IVA 16 % y, si el cliente es persona moral, las retenciones que tocan al
+ *    régimen del emisor (ver CfdiTaxes).
+ *  - Folio: consecutivo por emisor; la serie es la del emisor.
+ *  - Moneda: los CFDI se emiten solo en MXN (config('currencies.cfdi_currency')).
+ *
+ * Persiste el resultado en `invoices` y guarda XML/PDF en el disco 'public'.
  */
 class IssueInvoiceForPayment
 {
+    use Concerns\InteractsWithIssuer;
+
     public function __construct(
         protected FacturamaClient $facturama,
         protected CurrencyService $fx,
     ) {}
 
-    public function __invoke(ClientPayment $payment, ?User $actor = null): Invoice
+    public function __invoke(ClientPayment $payment, ?User $actor = null, ?FiscalEntity $issuer = null, string $paymentMethod = 'PUE'): Invoice
     {
+        if (! in_array($paymentMethod, ['PUE', 'PPD'], true)) {
+            throw new \DomainException('Método de pago inválido: PUE (una exhibición) o PPD (a crédito).');
+        }
+        // PPD es una factura a crédito: se cobra después y cada cobro lleva su
+        // complemento de pago. Un pago que ya se cobró va en PUE.
+        if ($paymentMethod === 'PPD' && $payment->status !== 'programado') {
+            throw new \DomainException('Este pago ya se cobró: factúralo en una sola exhibición (PUE).');
+        }
+
         if ($payment->status === 'cancelado') {
             throw new \DomainException('No se puede timbrar un pago cancelado.');
         }
@@ -39,9 +54,6 @@ class IssueInvoiceForPayment
             throw new \DomainException('Este pago ya tiene un CFDI emitido vigente.');
         }
 
-        // Política: el CFDI vive en MXN. Si el pago se hizo en otra moneda,
-        // bloqueamos el timbrado (Facturama se reserva sólo para MXN). El
-        // recibo de pago / cobranza sigue funcionando en su moneda original.
         $cfdiCurrency = $this->fx->normalize((string) config('currencies.cfdi_currency', 'MXN'));
         $paymentCurrency = $this->fx->normalize($payment->currency ?: $cfdiCurrency);
         if ($paymentCurrency !== $cfdiCurrency) {
@@ -55,183 +67,153 @@ class IssueInvoiceForPayment
             throw new \DomainException('El cliente no tiene datos fiscales completos (RFC, código postal, régimen).');
         }
 
-        $payload = $this->buildPayload($payment, $client);
+        $issuer ??= $client->fiscalEntity;
+        $this->ensureIssuerReady($issuer, $client);
 
-        // Snapshot moneda original vs CFDI (siempre MXN por política).
-        $originalCurrency = $paymentCurrency;
-        $originalAmount   = (float) $payment->amount;
+        $result = DB::transaction(function () use ($payment, $client, $issuer, $actor, $cfdiCurrency, $paymentMethod) {
+            // Bloquear al emisor serializa los timbrados de ese RFC: dos a la
+            // vez no pueden tomar el mismo folio.
+            FiscalEntity::whereKey($issuer->id)->lockForUpdate()->first();
+            $folio = $this->nextFolio($issuer);
 
-        return DB::transaction(function () use ($payment, $client, $payload, $actor, $cfdiCurrency, $originalCurrency, $originalAmount) {
-            try {
-                $response = $this->facturama->issueCfdi($payload);
-            } catch (\Throwable $e) {
-                Invoice::create([
-                    'client_id'         => $client->id,
-                    'contract_id'       => $payment->contract_id,
-                    'client_payment_id' => $payment->id,
-                    'issued_by_user_id' => $actor?->id,
-                    'cfdi_type'         => 'I',
-                    'payment_method'    => 'PUE',
-                    'currency'          => $cfdiCurrency,
-                    'exchange_rate'     => 1,
-                    'original_currency' => $originalCurrency !== $cfdiCurrency ? $originalCurrency : null,
-                    'original_amount'   => $originalCurrency !== $cfdiCurrency ? $originalAmount : null,
-                    'subtotal'          => $payload['Items'][0]['Subtotal'] ?? 0,
-                    'taxes'             => $payload['Items'][0]['TaxObject'] === '02'
-                        ? array_sum(array_column($payload['Items'][0]['Taxes'] ?? [], 'Total'))
-                        : 0,
-                    'total'             => $payload['Items'][0]['Total'] ?? $payment->amount,
-                    'status'            => 'error',
-                    'request_snapshot'  => $payload,
-                    'error_message'     => substr($e->getMessage(), 0, 1000),
-                ]);
-                throw $e;
-            }
+            $taxes = CfdiTaxes::compute((int) round((float) $payment->amount * 100), $issuer->tax_regime, CfdiTaxes::isMoralRfc($client->rfc));
+            $payload = $this->buildPayload($payment, $client, $issuer, $taxes, $folio, $cfdiCurrency, $paymentMethod);
 
-            // Persistir XML + PDF.
-            $facturamaId = $response['Id'] ?? null;
-            $uuid        = $response['Complement']['TaxStamp']['Uuid'] ?? ($response['Uuid'] ?? null);
-
-            $xmlPath = null;
-            $pdfPath = null;
-
-            if ($facturamaId) {
-                try {
-                    $xml = $this->facturama->downloadXml($facturamaId);
-                    $pdf = $this->facturama->downloadPdf($facturamaId);
-                    $dir = "invoices/{$client->id}";
-                    $xmlPath = "{$dir}/{$facturamaId}.xml";
-                    $pdfPath = "{$dir}/{$facturamaId}.pdf";
-                    Storage::disk('public')->put($xmlPath, $xml);
-                    Storage::disk('public')->put($pdfPath, $pdf);
-                } catch (\Throwable $e) {
-                    // No abortamos si solo falla la descarga; queda el id Facturama.
-                }
-            }
-
-            $invoice = Invoice::create([
+            $base = [
                 'client_id'         => $client->id,
                 'contract_id'       => $payment->contract_id,
+                'fiscal_entity_id'  => $issuer->id,
                 'client_payment_id' => $payment->id,
                 'issued_by_user_id' => $actor?->id,
-                'facturama_id'      => $facturamaId,
-                'uuid'              => $uuid,
-                'series'            => $response['Serie']  ?? null,
-                'folio'             => $response['Folio']  ?? null,
                 'cfdi_type'         => 'I',
-                'payment_method'    => 'PUE',
-                'payment_form'      => $payload['PaymentForm'] ?? null,
-                'cfdi_use'          => $payload['CfdiUse'] ?? null,
-                'currency'          => $payload['Currency'] ?? $cfdiCurrency,
+                'payment_method'    => $paymentMethod,
+                'payment_form'      => $payload['PaymentForm'],
+                'cfdi_use'          => $payload['Receiver']['CfdiUse'],
+                'currency'          => $cfdiCurrency,
                 'exchange_rate'     => 1,
-                'original_currency' => $originalCurrency !== $cfdiCurrency ? $originalCurrency : null,
-                'original_amount'   => $originalCurrency !== $cfdiCurrency ? $originalAmount : null,
-                'subtotal'          => $response['Subtotal'] ?? $payload['Items'][0]['Subtotal'],
-                'discount'          => $response['Discount'] ?? 0,
-                'taxes'             => array_sum(array_column($response['Complement']['TaxStamp'] ?? [], 'TotalTaxes')) ?: ($payload['Items'][0]['Total'] - $payload['Items'][0]['Subtotal']),
-                'total'             => $response['Total'] ?? $payload['Items'][0]['Total'],
+                'subtotal'          => $taxes['subtotal'] / 100,
+                'discount'          => 0,
+                'taxes'             => $taxes['iva'] / 100,
+                'retentions'        => ($taxes['isr_retention'] + $taxes['iva_retention']) / 100,
+                'total'             => $taxes['total'] / 100,
+                'request_snapshot'  => $payload,
+            ];
+
+            try {
+                $response = $this->facturama->issueCfdiLite($payload);
+            } catch (\Throwable $e) {
+                // El intento fallido se registra igual (no consume folio).
+                Invoice::create($base + [
+                    'series'        => $payload['Serie'] ?? null,
+                    'folio'         => $payload['Folio'],
+                    'status'        => 'error',
+                    'error_message' => mb_substr($e->getMessage(), 0, 1000),
+                ]);
+
+                return $e;
+            }
+
+            $facturamaId = $response['Id'] ?? null;
+            $uuid = $response['Complement']['TaxStamp']['Uuid'] ?? ($response['Uuid'] ?? null);
+
+            [$xmlPath, $pdfPath] = $facturamaId ? $this->storeFiles($facturamaId, $client) : [null, null];
+
+            $invoice = Invoice::create($base + [
+                'facturama_id'      => $facturamaId,
+                'uuid'              => $uuid ? strtoupper($uuid) : null,
+                'series'            => $response['Serie'] ?? ($payload['Serie'] ?? null),
+                'folio'             => $response['Folio'] ?? $payload['Folio'],
+                'total'             => $response['Total'] ?? $base['total'],
                 'status'            => 'issued',
                 'issued_at'         => now(),
                 'xml_path'          => $xmlPath,
                 'pdf_path'          => $pdfPath,
-                'request_snapshot'  => $payload,
                 'response_snapshot' => $response,
             ]);
 
-            // Marcar el pago como facturado.
-            $payment->update(['status' => 'facturado']);
+            // Programado → facturado (por adelantado: falta el cobro).
+            // Registrado (ya cobrado) → conciliado (CFDI + cobro), igual que
+            // cuando se registra el cobro de uno facturado por adelantado.
+            $payment->update(['status' => $payment->status === 'programado' ? 'facturado' : 'conciliado']);
 
             return $invoice;
         });
-    }
 
-    protected function buildPayload(ClientPayment $payment, $client): array
-    {
-        $issuer    = config('facturama.issuer');
-        $defaults  = config('facturama.defaults');
-
-        // Importe a timbrar SIEMPRE en la moneda CFDI (MXN).
-        // Si el pago está en otra moneda, lo convertimos con el snapshot del
-        // propio pago (igual que cualquier conciliación contable: la tasa la
-        // fijó el momento del cobro, no el del timbrado).
-        $cfdiCurrency = $this->fx->normalize((string) config('currencies.cfdi_currency', 'MXN'));
-        $paymentCurrency = $this->fx->normalize($payment->currency ?: $cfdiCurrency);
-
-        if ($paymentCurrency === $cfdiCurrency) {
-            $amount = (float) $payment->amount;
-        } else {
-            // Si el pago tiene exchange_rate snapshot válido, lo usamos directo;
-            // si no, recurrimos al servicio (cubre datos históricos sin snapshot).
-            $rate = (float) ($payment->exchange_rate ?: 0);
-            $amount = $rate > 0
-                ? round((float) $payment->amount * $rate, 2)
-                : (float) $this->fx->convert((string) $payment->amount, $paymentCurrency, $cfdiCurrency, $payment->paid_at);
+        if ($result instanceof \Throwable) {
+            throw new \DomainException($result->getMessage(), 0, $result);
         }
 
-        // Reverso del IVA 16%: subtotal = total / 1.16, IVA = total - subtotal.
-        $subtotal = round($amount / 1.16, 2);
-        $iva      = round($amount - $subtotal, 2);
+        return $result;
+    }
 
-        return [
-            'NameId'        => '1',                 // 1 = Factura
-            'CfdiType'      => 'I',                 // Ingreso
-            'PaymentMethod' => 'PUE',
-            'PaymentForm'   => $this->mapPaymentForm($payment->payment_method),
-            'Currency'      => $cfdiCurrency,
-            'ExpeditionPlace' => $issuer['tax_zip_code'] ?? '00000',
-            'Folio'         => 'P' . $payment->id,
-            'CfdiUse'       => $client->cfdi_use ?? 'G03',
+    protected function nextFolio(FiscalEntity $issuer): int
+    {
+        $last = Invoice::where('fiscal_entity_id', $issuer->id)
+            ->where('status', '!=', 'error')
+            ->pluck('folio')
+            ->map(fn ($f) => (int) preg_replace('/\D/', '', (string) $f))
+            ->max();
+
+        return ((int) $last) + 1;
+    }
+
+    protected function buildPayload(ClientPayment $payment, Client $client, FiscalEntity $issuer, array $taxes, int $folio, string $currency, string $paymentMethod = 'PUE'): array
+    {
+        $defaults = config('facturama.defaults');
+        $pesos = fn (int $cents) => round($cents / 100, 2);
+        $subtotal = $pesos($taxes['subtotal']);
+
+        $itemTaxes = [[
+            'Name' => 'IVA', 'Base' => $subtotal, 'Rate' => CfdiTaxes::IVA_RATE, 'Total' => $pesos($taxes['iva']), 'IsRetention' => false,
+        ]];
+        if ($taxes['isr_retention'] > 0) {
+            $itemTaxes[] = ['Name' => 'ISR', 'Base' => $subtotal, 'Rate' => $taxes['isr_rate'], 'Total' => $pesos($taxes['isr_retention']), 'IsRetention' => true];
+        }
+        if ($taxes['iva_retention'] > 0) {
+            $itemTaxes[] = ['Name' => 'IVA', 'Base' => $subtotal, 'Rate' => CfdiTaxes::IVA_RETENTION_RATE, 'Total' => $pesos($taxes['iva_retention']), 'IsRetention' => true];
+        }
+
+        return array_filter([
+            'NameId'          => '1',       // Factura
+            'CfdiType'        => 'I',       // Ingreso
+            'Serie'           => $issuer->invoice_series ?: null,
+            'Folio'           => (string) $folio,
+            'Currency'        => $currency,
+            'ExpeditionPlace' => $issuer->tax_zip_code,
+            'Exportation'     => '01',
+            'PaymentMethod'   => $paymentMethod,
+            // PPD aún no se paga: la forma de pago es "99 Por definir" y la
+            // real va en cada complemento.
+            'PaymentForm'     => $paymentMethod === 'PPD' ? '99' : $this->mapPaymentForm($payment->payment_method),
 
             'Issuer' => [
-                'Rfc'              => $issuer['rfc'],
-                'Name'             => $issuer['name'],
-                'FiscalRegime'     => $issuer['fiscal_regime'] ?? '601',
+                'Rfc'          => strtoupper($issuer->rfc),
+                'Name'         => CfdiTaxes::fiscalName($issuer->legal_name, $issuer->rfc),
+                'FiscalRegime' => $issuer->tax_regime,
             ],
 
             'Receiver' => [
-                'Rfc'              => strtoupper($client->rfc),
-                'Name'             => strtoupper($client->legal_name ?? $client->business_name),
-                'CfdiUse'          => $client->cfdi_use ?? 'G03',
-                'FiscalRegime'     => (string) $client->tax_regime,
-                'TaxZipCode'       => $client->tax_zip_code,
+                'Rfc'          => strtoupper(trim($client->rfc)),
+                'Name'         => CfdiTaxes::fiscalName($client->legal_name ?: $client->business_name, $client->rfc),
+                'CfdiUse'      => $client->cfdi_use ?: 'G03',
+                'FiscalRegime' => (string) $client->tax_regime,
+                'TaxZipCode'   => $client->tax_zip_code,
             ],
 
             'Items' => [[
-                'ProductCode'   => $defaults['product_code'],
+                'ProductCode'          => $defaults['product_code'],
                 'IdentificationNumber' => substr('PAY-' . $payment->id, 0, 100),
-                'Description'   => $payment->concept
-                    . ($paymentCurrency !== $cfdiCurrency
-                        ? sprintf(' (Equivalente de %s %s)', number_format((float) $payment->amount, 2), $paymentCurrency)
-                        : ''),
-                'Unit'          => $defaults['unit'],
-                'UnitCode'      => $defaults['unit_code'],
-                'UnitPrice'     => $subtotal,
-                'Quantity'      => 1,
-                'Subtotal'      => $subtotal,
-                'TaxObject'     => '02',
-                'Taxes' => [[
-                    'Total'        => $iva,
-                    'Name'         => 'IVA',
-                    'Base'         => $subtotal,
-                    'Rate'         => 0.16,
-                    'IsRetention'  => false,
-                ]],
-                'Total'         => $amount,
+                'Description'          => $payment->concept ?: 'Servicios',
+                'Unit'                 => $defaults['unit'],
+                'UnitCode'             => $defaults['unit_code'],
+                'UnitPrice'            => $subtotal,
+                'Quantity'             => 1,
+                'Subtotal'             => $subtotal,
+                'TaxObject'            => '02',
+                'Taxes'                => $itemTaxes,
+                // Facturama: Subtotal − descuento + trasladados − retenidos.
+                'Total'                => $pesos($taxes['total']),
             ]],
-        ];
-    }
-
-    /**
-     * Mapea nuestros métodos internos al catálogo SAT c_FormaPago.
-     */
-    protected function mapPaymentForm(?string $method): string
-    {
-        return match ($method) {
-            'efectivo'      => '01',
-            'cheque'        => '02',
-            'transferencia' => '03',
-            'tarjeta'       => '04',
-            default         => '03',
-        };
+        ], fn ($v) => $v !== null);
     }
 }

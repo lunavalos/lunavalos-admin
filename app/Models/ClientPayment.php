@@ -67,4 +67,12 @@ class ClientPayment extends Model
     {
         return $this->belongsTo(User::class, 'registered_by_user_id');
     }
+
+    /** El depósito del estado de cuenta con que se concilió este pago. */
+    public function bankMovements(): \Illuminate\Database\Eloquent\Relations\BelongsToMany
+    {
+        return $this->belongsToMany(BankMovement::class, 'bank_movement_client_payment')
+            ->withPivot('previous_state')
+            ->withTimestamps();
+    }
 }

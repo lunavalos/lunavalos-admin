@@ -29,6 +29,10 @@ Schedule::command('social:refresh-avatars')->dailyAt('03:30');
 // FX: Banxico publica el tipo de cambio FIX hábil ~12:00 CDMX.
 // Lo jalamos a las 13:30 (zona MX) para tener la tasa del día disponible
 // y otra vez a las 07:00 del día siguiente como red de seguridad.
+// Facturas recibidas del SAT: revisa cada hora las solicitudes pendientes y
+// pide las de los últimos días para los emisores con descarga diaria.
+Schedule::command('sat:sync-received')->hourly()->withoutOverlapping();
+
 Schedule::command('fx:fetch')->dailyAt('13:30')->timezone('America/Mexico_City');
 Schedule::command('fx:fetch')->dailyAt('07:00')->timezone('America/Mexico_City');
 

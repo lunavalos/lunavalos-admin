@@ -157,7 +157,14 @@ class PaymentController extends Controller implements HasMiddleware
         $invoices = \App\Models\Invoice::query()
             ->where('contract_id', $contract->id)
             ->orderByDesc('id')
-            ->get(['id', 'client_payment_id', 'uuid', 'folio', 'series', 'total', 'status', 'issued_at', 'xml_path', 'pdf_path']);
+            ->with(['complements' => fn ($q) => $q->where('status', '!=', 'error')->orderBy('partiality'), 'payment'])
+            ->get(['id', 'client_payment_id', 'uuid', 'folio', 'series', 'total', 'status', 'issued_at', 'xml_path', 'pdf_path', 'error_message', 'payment_method'])
+            ->map(fn (\App\Models\Invoice $i) => array_merge($i->only(['id', 'client_payment_id', 'uuid', 'folio', 'series', 'total', 'status', 'issued_at', 'xml_path', 'pdf_path', 'error_message', 'payment_method']), [
+                'balance'     => $i->payment_method === 'PPD' ? $i->outstandingBalance() : 0,
+                'complements' => $i->complements->map->only(['id', 'uuid', 'series', 'folio', 'amount', 'payment_date', 'partiality', 'remaining_balance', 'status', 'pdf_path', 'xml_path'])->values(),
+                // Propuesta de complemento cuando la PPD ya se cobró.
+                'complement_proposal' => \App\Actions\Invoices\IssuePaymentComplement::proposalFor($i),
+            ]));
 
         $collected = (float) $payments->whereIn('status', ['registrado', 'conciliado', 'facturado', 'pagado'])->sum('amount');
         $total     = (float) $contract->total_amount;
@@ -188,6 +195,9 @@ class PaymentController extends Controller implements HasMiddleware
             ],
             'paymentMethods' => ClientPayment::METHODS,
             'types'          => ClientPayment::TYPES,
+            // Emisores (multiemisor) para escoger con qué RFC timbrar.
+            'issuers'        => \App\Models\FiscalEntity::where('is_active', true)->orderBy('name')
+                ->get(['id', 'name', 'rfc', 'tax_regime', 'tax_zip_code', 'csd_uploaded_at']),
         ]);
     }
 
