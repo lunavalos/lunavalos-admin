@@ -82,6 +82,12 @@ Route::middleware('auth')->group(function () {
     Route::post('role-preview', [\App\Http\Controllers\RolePreviewController::class, 'store'])->name('role-preview.store');
     Route::delete('role-preview', [\App\Http\Controllers\RolePreviewController::class, 'destroy'])->name('role-preview.destroy');
 
+    // Buscador global del sidebar (tickets, facturas, cotizaciones, contratos,
+    // clientes). Cada sección filtra con el permiso de su propia pantalla.
+    Route::get('search', \App\Http\Controllers\GlobalSearchController::class)
+        ->middleware(['verified', 'throttle:60,1'])
+        ->name('search');
+
     Route::resource('roles', \App\Http\Controllers\RoleController::class);
     Route::resource('users', \App\Http\Controllers\UserController::class);
     // Service addons (subrecurso visible en /services/addons-* y dentro del catálogo)

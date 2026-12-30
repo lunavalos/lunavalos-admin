@@ -1,17 +1,15 @@
 <script setup>
-import { ref, computed, onMounted } from 'vue';
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
 import ApplicationLogo from '@/Components/ApplicationLogo.vue';
 import Dropdown from '@/Components/Dropdown.vue';
 import DropdownLink from '@/Components/DropdownLink.vue';
 import { Link, router, usePage } from '@inertiajs/vue3';
-import { 
-    HomeIcon, ShieldCheckIcon, UserGroupIcon, 
-    BriefcaseIcon, DocumentTextIcon, UsersIcon, Cog6ToothIcon,
-    ChevronLeftIcon, ChevronRightIcon, ArrowRightOnRectangleIcon,
-    IdentificationIcon, Bars3Icon, InboxIcon, BellIcon, EnvelopeIcon, PencilSquareIcon,
-    SwatchIcon, BanknotesIcon, LightBulbIcon, SunIcon, MoonIcon, DocumentChartBarIcon, ServerIcon, ArrowPathIcon, MegaphoneIcon,
-    ChatBubbleLeftRightIcon, SparklesIcon, EyeIcon, ArrowUturnLeftIcon, KeyIcon, BuildingLibraryIcon
+import {
+    Bars3Icon, BellIcon, SunIcon, MoonIcon, EyeIcon, ArrowUturnLeftIcon, MagnifyingGlassIcon,
 } from '@heroicons/vue/24/outline';
+import AppSidebar from '@/Components/Sidebar/AppSidebar.vue';
+import GlobalSearch from '@/Components/Sidebar/GlobalSearch.vue';
+import { buildNavigation } from '@/Components/Sidebar/navigation';
 import Toast from '@/Components/Toast.vue';
 
 const page = usePage();
@@ -93,12 +91,54 @@ const exitRolePreview = () => {
     router.delete(route('role-preview.destroy'));
 };
 
+// Menú agrupado y filtrado por rol (ver Components/Sidebar/navigation.js).
+const navigation = computed(() => buildNavigation(page.props?.auth?.user));
+
+// Escritorio: ancho completo o solo iconos (persistido).
+// Móvil: el sidebar no ocupa espacio; se abre como cajón sobre el contenido.
 const isSidebarExpanded = ref(true);
+const isMobileSidebarOpen = ref(false);
+const isDesktop = () => window.matchMedia('(min-width: 768px)').matches;
 
 const toggleSidebar = () => {
+    if (!isDesktop()) {
+        isMobileSidebarOpen.value = !isMobileSidebarOpen.value;
+        return;
+    }
     isSidebarExpanded.value = !isSidebarExpanded.value;
     localStorage.setItem('sidebarExpanded', isSidebarExpanded.value);
 };
+
+// Buscador global: botón del sidebar, lupa del topbar en móvil y Ctrl/⌘+K.
+const isSearchOpen = ref(false);
+const openSearch = () => {
+    isMobileSidebarOpen.value = false;
+    isSearchOpen.value = true;
+};
+
+const onGlobalKeydown = (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        isSearchOpen.value ? (isSearchOpen.value = false) : openSearch();
+    } else if (e.key === 'Escape' && isMobileSidebarOpen.value) {
+        isMobileSidebarOpen.value = false;
+    }
+};
+
+const onResize = () => {
+    if (isDesktop()) isMobileSidebarOpen.value = false;
+};
+
+// Al navegar desde el cajón móvil, se cierra solo.
+const removeNavigateListener = router.on('navigate', () => {
+    isMobileSidebarOpen.value = false;
+});
+
+onBeforeUnmount(() => {
+    window.removeEventListener('keydown', onGlobalKeydown);
+    window.removeEventListener('resize', onResize);
+    removeNavigateListener();
+});
 
 const isDarkMode = ref(false);
 
@@ -114,6 +154,9 @@ const toggleDarkMode = () => {
 };
 
 onMounted(() => {
+    window.addEventListener('keydown', onGlobalKeydown);
+    window.addEventListener('resize', onResize);
+
     const savedSidebarState = localStorage.getItem('sidebarExpanded');
     if (savedSidebarState !== null) {
         isSidebarExpanded.value = savedSidebarState === 'true';
@@ -167,8 +210,10 @@ onMounted(() => {
         <header class="h-16 bg-white dark:bg-zinc-900 flex items-center justify-between px-4 sm:px-6 border-b border-gray-200 dark:border-zinc-800 z-30 shrink-0">
             <div class="flex items-center">
                 <!-- Sidebar Toggle -->
-                <button 
-                    @click="toggleSidebar" 
+                <button
+                    type="button"
+                    @click="toggleSidebar"
+                    aria-label="Mostrar u ocultar menú"
                     class="p-2 mr-3 bg-white dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 text-[#264ab3] dark:text-blue-400 shadow-sm hover:bg-gray-50 dark:hover:bg-zinc-700 focus:outline-none rounded-md transition-colors"
                 >
                     <Bars3Icon class="h-6 w-6"/>
@@ -180,7 +225,17 @@ onMounted(() => {
             </div>
 
             <!-- Notifications & DarkMode & User Dropdown -->
-            <div class="flex items-center space-x-3">
+            <div class="flex items-center space-x-2 sm:space-x-3">
+
+                <!-- Buscador en móvil (el sidebar está oculto) -->
+                <button
+                    type="button"
+                    @click="openSearch"
+                    class="md:hidden p-2 text-gray-400 hover:text-[#264ab3] dark:hover:text-blue-400 transition-colors focus:outline-none bg-gray-50 dark:bg-zinc-800 rounded-full"
+                    aria-label="Buscar"
+                >
+                    <MagnifyingGlassIcon class="h-6 w-6" />
+                </button>
                 
                 <!-- Ver como… (depuración de permisos) -->
                 <div v-if="rolePreview.can_preview" class="relative">
@@ -407,564 +462,13 @@ onMounted(() => {
         <!-- Main Body Area -->
         <div class="flex flex-1 overflow-hidden">
             
-            <!-- Sidebar -->
-            <aside 
-                :class="[
-                    'bg-white dark:bg-zinc-900 border-r border-gray-200 dark:border-zinc-800 flex flex-col transition-all duration-300 ease-in-out z-20', 
-                    isSidebarExpanded ? 'w-20 md:w-64 flex' : 'hidden md:flex md:w-20'
-                ]"
-            >
-                <!-- Navigation Links -->
-                <nav class="flex-1 overflow-y-auto py-4">
-                    <ul class="space-y-2 px-3">
-                        <!-- Dashboard (Visible to everyone) -->
-                        <li>
-                            <Link 
-                                :href="route('dashboard')"
-                                :class="[
-                                    route().current('dashboard') 
-                                        ? 'bg-blue-50 dark:bg-blue-900/20 text-[#264ab3] dark:text-blue-400 font-semibold shadow-sm' 
-                                        : 'text-gray-600 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800/50 hover:text-[#264ab3] dark:hover:text-blue-400',
-                                    'group flex items-center rounded-md transition-colors duration-200 cursor-pointer',
-                                    isSidebarExpanded ? 'px-3 py-2.5' : 'justify-center py-3'
-                                ]"
-                                :title="!isSidebarExpanded ? 'Dashboard' : ''"
-                            >
-                                <HomeIcon class="h-6 w-6 flex-shrink-0" aria-hidden="true" />
-                                <span v-if="isSidebarExpanded" class="ml-4 uppercase text-sm tracking-wide truncate">
-                                    Dashboard
-                                </span>
-                            </Link>
-                        </li>
-
-                        <!-- Tickets Link (Visible to everyone) -->
-                        <li>
-                            <Link 
-                                :href="route('tickets.index')"
-                                :class="[
-                                    route().current('tickets.*') 
-                                        ? 'bg-blue-50 dark:bg-blue-900/20 text-[#264ab3] dark:text-blue-400 font-semibold shadow-sm' 
-                                        : 'text-gray-600 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800/50 hover:text-[#264ab3] dark:hover:text-blue-400',
-                                    'group flex items-center rounded-md transition-colors duration-200 cursor-pointer',
-                                    isSidebarExpanded ? 'px-3 py-2.5' : 'justify-center py-3'
-                                ]"
-                                :title="!isSidebarExpanded ? 'Tickets' : ''"
-                            >
-                                <InboxIcon class="h-6 w-6 flex-shrink-0" aria-hidden="true" />
-                                <span v-if="isSidebarExpanded" class="ml-4 uppercase text-sm tracking-wide truncate">
-                                    Tickets
-                                </span>
-                            </Link>
-                        </li>
-
-                        <!-- Conversaciones de WhatsApp -->
-                        <li v-if="$page.props.auth.user.is_admin || ($page.props.auth.user.permissions && $page.props.auth.user.permissions.includes('Ver Conversaciones'))">
-                            <Link
-                                :href="route('conversations.index')"
-                                :class="[
-                                    route().current('conversations.*')
-                                        ? 'bg-blue-50 dark:bg-blue-900/20 text-[#264ab3] dark:text-blue-400 font-semibold shadow-sm'
-                                        : 'text-gray-600 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800/50 hover:text-[#264ab3] dark:hover:text-blue-400',
-                                    'group flex items-center rounded-md transition-colors duration-200 cursor-pointer',
-                                    isSidebarExpanded ? 'px-3 py-2.5' : 'justify-center py-3'
-                                ]"
-                                :title="!isSidebarExpanded ? 'Conversaciones' : ''"
-                            >
-                                <ChatBubbleLeftRightIcon class="h-6 w-6 flex-shrink-0" aria-hidden="true" />
-                                <span v-if="isSidebarExpanded" class="ml-4 uppercase text-sm tracking-wide truncate">
-                                    Conversaciones
-                                </span>
-                            </Link>
-                        </li>
-
-                        <!-- Plantillas de WhatsApp: lo único que Meta entrega
-                             fuera de la ventana de 24 h. -->
-                        <li v-if="$page.props.auth.user.is_admin || ($page.props.auth.user.permissions && $page.props.auth.user.permissions.includes('Gestionar Plantillas WhatsApp'))">
-                            <Link
-                                :href="route('whatsapp.templates.index')"
-                                :class="[
-                                    route().current('whatsapp.templates.*')
-                                        ? 'bg-blue-50 dark:bg-blue-900/20 text-[#264ab3] dark:text-blue-400 font-semibold shadow-sm'
-                                        : 'text-gray-600 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800/50 hover:text-[#264ab3] dark:hover:text-blue-400',
-                                    'group flex items-center rounded-md transition-colors duration-200 cursor-pointer',
-                                    isSidebarExpanded ? 'px-3 py-2.5' : 'justify-center py-3'
-                                ]"
-                                :title="!isSidebarExpanded ? 'Plantillas WhatsApp' : ''"
-                            >
-                                <DocumentTextIcon class="h-6 w-6 flex-shrink-0" aria-hidden="true" />
-                                <span v-if="isSidebarExpanded" class="ml-4 uppercase text-sm tracking-wide truncate">
-                                    Plantillas WA
-                                </span>
-                            </Link>
-                        </li>
-
-                        <!-- Integraciones: los tokens con los que otros
-                             sistemas usan nuestro WhatsApp. -->
-                        <li v-if="$page.props.auth.user.is_admin || ($page.props.auth.user.permissions && $page.props.auth.user.permissions.includes('Gestionar Integraciones'))">
-                            <Link
-                                :href="route('integraciones.index')"
-                                :class="[
-                                    route().current('integraciones.*')
-                                        ? 'bg-blue-50 dark:bg-blue-900/20 text-[#264ab3] dark:text-blue-400 font-semibold shadow-sm'
-                                        : 'text-gray-600 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800/50 hover:text-[#264ab3] dark:hover:text-blue-400',
-                                    'group flex items-center rounded-md transition-colors duration-200 cursor-pointer',
-                                    isSidebarExpanded ? 'px-3 py-2.5' : 'justify-center py-3'
-                                ]"
-                                :title="!isSidebarExpanded ? 'Integraciones' : ''"
-                            >
-                                <KeyIcon class="h-6 w-6 flex-shrink-0" aria-hidden="true" />
-                                <span v-if="isSidebarExpanded" class="ml-4 uppercase text-sm tracking-wide truncate">
-                                    Integraciones
-                                </span>
-                            </Link>
-                        </li>
-
-                        <!-- Agentes de IA: quién contesta solo, con qué
-                             instrucciones y con cuánto tope. -->
-                        <li v-if="$page.props.auth.user.is_admin || ($page.props.auth.user.permissions && $page.props.auth.user.permissions.includes('Gestionar Agentes IA'))">
-                            <Link
-                                :href="route('ai.agents.index')"
-                                :class="[
-                                    route().current('ai.agents.*')
-                                        ? 'bg-blue-50 dark:bg-blue-900/20 text-[#264ab3] dark:text-blue-400 font-semibold shadow-sm'
-                                        : 'text-gray-600 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800/50 hover:text-[#264ab3] dark:hover:text-blue-400',
-                                    'group flex items-center rounded-md transition-colors duration-200 cursor-pointer',
-                                    isSidebarExpanded ? 'px-3 py-2.5' : 'justify-center py-3'
-                                ]"
-                                :title="!isSidebarExpanded ? 'Agentes de IA' : ''"
-                            >
-                                <SparklesIcon class="h-6 w-6 flex-shrink-0" aria-hidden="true" />
-                                <span v-if="isSidebarExpanded" class="ml-4 uppercase text-sm tracking-wide truncate">
-                                    Agentes IA
-                                </span>
-                            </Link>
-                        </li>
-
-                        <!-- Recurring Clients Link (Admin / internal team) -->
-                        <li v-if="($page.props.auth.user.is_admin || ($page.props.auth.user.permissions && $page.props.auth.user.permissions.includes('Ver Recurrentes'))) && (!$page.props.auth.user.is_client || $page.props.auth.user.client_id)">
-                            <Link
-                                :href="$page.props.auth.user.is_client ? ($page.props.auth.user.client_id ? route('recurring.clients.show', $page.props.auth.user.client_id) : '#') : route('recurring.index')"
-                                :class="[
-                                    route().current('recurring.*')
-                                        ? 'bg-blue-50 dark:bg-blue-900/20 text-[#264ab3] dark:text-blue-400 font-semibold shadow-sm'
-                                        : 'text-gray-600 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800/50 hover:text-[#264ab3] dark:hover:text-blue-400',
-                                    'group flex items-center rounded-md transition-colors duration-200 cursor-pointer',
-                                    isSidebarExpanded ? 'px-3 py-2.5' : 'justify-center py-3'
-                                ]"
-                                :title="!isSidebarExpanded ? 'Clientes Recurrentes' : ''"
-                            >
-                                <ArrowPathIcon class="h-6 w-6 flex-shrink-0" aria-hidden="true" />
-                                <span v-if="isSidebarExpanded" class="ml-4 uppercase text-sm tracking-wide truncate">
-                                    Recurrentes
-                                </span>
-                            </Link>
-                        </li>
-
-                        <!-- Social Publishing Link (Admin / internal team) -->
-                        <li v-if="$page.props.auth.user.is_admin || ($page.props.auth.user.permissions && $page.props.auth.user.permissions.includes('Ver Social'))">
-                            <Link
-                                :href="route('social.index')"
-                                :class="[
-                                    route().current('social.*')
-                                        ? 'bg-blue-50 dark:bg-blue-900/20 text-[#264ab3] dark:text-blue-400 font-semibold shadow-sm'
-                                        : 'text-gray-600 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800/50 hover:text-[#264ab3] dark:hover:text-blue-400',
-                                    'group flex items-center rounded-md transition-colors duration-200 cursor-pointer',
-                                    isSidebarExpanded ? 'px-3 py-2.5' : 'justify-center py-3'
-                                ]"
-                                :title="!isSidebarExpanded ? 'Social Publishing' : ''"
-                            >
-                                <MegaphoneIcon class="h-6 w-6 flex-shrink-0" aria-hidden="true" />
-                                <span v-if="isSidebarExpanded" class="ml-4 uppercase text-sm tracking-wide truncate">
-                                    Social
-                                </span>
-                            </Link>
-                        </li>
-
-                        <!-- Emails Link (Only for clients with custom config) -->
-                        <li v-if="$page.props.auth.user.is_client && $page.props.auth.user.has_custom_email_config">
-                            <Link 
-                                :href="route('client.emails')"
-                                :class="[
-                                    route().current('client.emails') 
-                                        ? 'bg-blue-50 dark:bg-blue-900/20 text-[#264ab3] dark:text-blue-400 font-semibold shadow-sm' 
-                                        : 'text-gray-600 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800/50 hover:text-[#264ab3] dark:hover:text-blue-400',
-                                    'group flex items-center rounded-md transition-colors duration-200 cursor-pointer',
-                                    isSidebarExpanded ? 'px-3 py-2.5' : 'justify-center py-3'
-                                ]"
-                                :title="!isSidebarExpanded ? 'Configuracion de Emails' : ''"
-                            >
-                                <EnvelopeIcon class="h-6 w-6 flex-shrink-0" aria-hidden="true" />
-                                <span v-if="isSidebarExpanded" class="ml-4 uppercase text-sm tracking-wide truncate">
-                                    Emails
-                                </span>
-                            </Link>
-                        </li>
-
-                        <!-- Signature Link (For all clients) -->
-                        <li v-if="$page.props.auth.user.is_client">
-                            <Link 
-                                :href="route('client.signatures')"
-                                :class="[
-                                    route().current('client.signatures') 
-                                        ? 'bg-blue-50 dark:bg-blue-900/20 text-[#264ab3] dark:text-blue-400 font-semibold shadow-sm' 
-                                        : 'text-gray-600 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800/50 hover:text-[#264ab3] dark:hover:text-blue-400',
-                                    'group flex items-center rounded-md transition-colors duration-200 cursor-pointer',
-                                    isSidebarExpanded ? 'px-3 py-2.5' : 'justify-center py-3'
-                                ]"
-                                :title="!isSidebarExpanded ? 'Generador de Firma' : ''"
-                            >
-                                <SwatchIcon class="h-6 w-6 flex-shrink-0" aria-hidden="true" />
-                                <span v-if="isSidebarExpanded" class="ml-4 uppercase text-sm tracking-wide truncate">
-                                    Firma
-                                </span>
-                            </Link>
-                        </li>
-
-                        <!-- Briefing Link (For all clients) -->
-                        <li v-if="$page.props.auth.user.is_client">
-                            <Link 
-                                :href="route('client.briefing')"
-                                :class="[
-                                    route().current('client.briefing') 
-                                        ? 'bg-blue-50 dark:bg-blue-900/20 text-[#264ab3] dark:text-blue-400 font-semibold shadow-sm' 
-                                        : 'text-gray-600 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800/50 hover:text-[#264ab3] dark:hover:text-blue-400',
-                                    'group flex items-center rounded-md transition-colors duration-200 cursor-pointer',
-                                    isSidebarExpanded ? 'px-3 py-2.5' : 'justify-center py-3'
-                                ]"
-                                :title="!isSidebarExpanded ? 'Briefing Creativo' : ''"
-                            >
-                                <LightBulbIcon class="h-6 w-6 flex-shrink-0" aria-hidden="true" />
-                                <span v-if="isSidebarExpanded" class="ml-4 uppercase text-sm tracking-wide truncate">
-                                    Briefing
-                                </span>
-                            </Link>
-                        </li>
-
-                        <!-- Mail Config Link (For all clients) -->
-                        <li v-if="$page.props.auth.user.is_client">
-                            <Link 
-                                :href="route('client.mail-config')"
-                                :class="[
-                                    route().current('client.mail-config') 
-                                        ? 'bg-blue-50 dark:bg-blue-900/20 text-[#264ab3] dark:text-blue-400 font-semibold shadow-sm' 
-                                        : 'text-gray-600 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800/50 hover:text-[#264ab3] dark:hover:text-blue-400',
-                                    'group flex items-center rounded-md transition-colors duration-200 cursor-pointer',
-                                    isSidebarExpanded ? 'px-3 py-2.5' : 'justify-center py-3'
-                                ]"
-                                :title="!isSidebarExpanded ? 'Config. de Correo' : ''"
-                            >
-                                <ServerIcon class="h-6 w-6 flex-shrink-0" aria-hidden="true" />
-                                <span v-if="isSidebarExpanded" class="ml-4 uppercase text-sm tracking-wide truncate">
-                                    Config. Correo
-                                </span>
-                            </Link>
-                        </li>
-
-
-                        <!-- Reports Link (For clients with linked client_id) -->
-                        <li v-if="$page.props.auth.user.is_client && $page.props.auth.user.client_id">
-                            <Link 
-                                :href="route('client.reports.index')"
-                                :class="[
-                                    route().current('client.reports.*') 
-                                        ? 'bg-blue-50 dark:bg-blue-900/20 text-[#264ab3] dark:text-blue-400 font-semibold shadow-sm' 
-                                        : 'text-gray-600 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800/50 hover:text-[#264ab3] dark:hover:text-blue-400',
-                                    'group flex items-center rounded-md transition-colors duration-200 cursor-pointer',
-                                    isSidebarExpanded ? 'px-3 py-2.5' : 'justify-center py-3'
-                                ]"
-                                :title="!isSidebarExpanded ? 'Mis Reportes' : ''"
-                            >
-                                <DocumentChartBarIcon class="h-6 w-6 flex-shrink-0" aria-hidden="true" />
-                                <span v-if="isSidebarExpanded" class="ml-4 uppercase text-sm tracking-wide truncate">
-                                    Reportes
-                                </span>
-                            </Link>
-                        </li>
-
-                        <!-- ADMIN LINKS EXCLUSIVE -->
-                        <template v-if="!$page.props.auth.user.is_client">
-
-                        <!-- Services Link -->
-                        <li v-if="$page.props.auth.user.can.view_services">
-                            <Link 
-                                :href="route('services.index')"
-                                :class="[
-                                    route().current('services.*') 
-                                        ? 'bg-blue-50 dark:bg-blue-900/20 text-[#264ab3] dark:text-blue-400 font-semibold shadow-sm' 
-                                        : 'text-gray-600 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800/50 hover:text-[#264ab3] dark:hover:text-blue-400',
-                                    'group flex items-center rounded-md transition-colors duration-200 cursor-pointer',
-                                    isSidebarExpanded ? 'px-3 py-2.5' : 'justify-center py-3'
-                                ]"
-                                :title="!isSidebarExpanded ? 'Servicios' : ''"
-                            >
-                                <BriefcaseIcon class="h-6 w-6 flex-shrink-0" aria-hidden="true" />
-                                <span v-if="isSidebarExpanded" class="ml-4 uppercase text-sm tracking-wide truncate">
-                                    Servicios
-                                </span>
-                            </Link>
-                        </li>
-                        <!-- Quotes Link -->
-                        <li v-if="$page.props.auth.user.can.view_quotes">
-                            <Link 
-                                :href="route('quotes.index')"
-                                :class="[
-                                    route().current('quotes.*') 
-                                        ? 'bg-blue-50 dark:bg-blue-900/20 text-[#264ab3] dark:text-blue-400 font-semibold shadow-sm' 
-                                        : 'text-gray-600 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800/50 hover:text-[#264ab3] dark:hover:text-blue-400',
-                                    'group flex items-center rounded-md transition-colors duration-200 cursor-pointer',
-                                    isSidebarExpanded ? 'px-3 py-2.5' : 'justify-center py-3'
-                                ]"
-                                :title="!isSidebarExpanded ? 'Cotizaciones' : ''"
-                            >
-                                <DocumentTextIcon class="h-6 w-6 flex-shrink-0" aria-hidden="true" />
-                                <span v-if="isSidebarExpanded" class="ml-4 uppercase text-sm tracking-wide truncate">
-                                    Cotizaciones
-                                </span>
-                            </Link>
-                        </li>
-                        
-                        <!-- Finances Link -->
-                        <li v-if="$page.props.auth.user.is_admin || ($page.props.auth.user.permissions && $page.props.auth.user.permissions.includes('Ver Finanzas'))">
-                            <Link 
-                                :href="route('finances.index')"
-                                :class="[
-                                    route().current('finances.*') 
-                                        ? 'bg-blue-50 dark:bg-blue-900/20 text-[#264ab3] dark:text-blue-400 font-semibold shadow-sm' 
-                                        : 'text-gray-600 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800/50 hover:text-[#264ab3] dark:hover:text-blue-400',
-                                    'group flex items-center rounded-md transition-colors duration-200 cursor-pointer',
-                                    isSidebarExpanded ? 'px-3 py-2.5' : 'justify-center py-3'
-                                ]"
-                                :title="!isSidebarExpanded ? 'Finanzas' : ''"
-                            >
-                                <BanknotesIcon class="h-6 w-6 flex-shrink-0" aria-hidden="true" />
-                                <span v-if="isSidebarExpanded" class="ml-4 uppercase text-sm tracking-wide truncate">
-                                    Finanzas
-                                </span>
-                            </Link>
-                        </li>
-
-                        <!-- Cobranza / Pagos Link -->
-                        <li v-if="$page.props.auth.user.is_admin || ($page.props.auth.user.permissions && $page.props.auth.user.permissions.includes('Ver Pagos'))">
-                            <Link
-                                :href="route('payments.index')"
-                                :class="[
-                                    route().current('payments.*')
-                                        ? 'bg-blue-50 dark:bg-blue-900/20 text-[#264ab3] dark:text-blue-400 font-semibold shadow-sm'
-                                        : 'text-gray-600 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800/50 hover:text-[#264ab3] dark:hover:text-blue-400',
-                                    'group flex items-center rounded-md transition-colors duration-200 cursor-pointer',
-                                    isSidebarExpanded ? 'px-3 py-2.5' : 'justify-center py-3'
-                                ]"
-                                :title="!isSidebarExpanded ? 'Cobranza' : ''"
-                            >
-                                <BanknotesIcon class="h-6 w-6 flex-shrink-0" aria-hidden="true" />
-                                <span v-if="isSidebarExpanded" class="ml-4 uppercase text-sm tracking-wide truncate">
-                                    Cobranza
-                                </span>
-                            </Link>
-                        </li>
-
-                        <!-- Bancos (solo administradores) -->
-                        <li v-if="$page.props.auth.user.is_admin">
-                            <Link
-                                :href="route('banking.reconcile')"
-                                :class="[
-                                    route().current('banking.*')
-                                        ? 'bg-blue-50 dark:bg-blue-900/20 text-[#264ab3] dark:text-blue-400 font-semibold shadow-sm'
-                                        : 'text-gray-600 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800/50 hover:text-[#264ab3] dark:hover:text-blue-400',
-                                    'group flex items-center rounded-md transition-colors duration-200 cursor-pointer',
-                                    isSidebarExpanded ? 'px-3 py-2.5' : 'justify-center py-3'
-                                ]"
-                                :title="!isSidebarExpanded ? 'Bancos' : ''"
-                            >
-                                <BuildingLibraryIcon class="h-6 w-6 flex-shrink-0" aria-hidden="true" />
-                                <span v-if="isSidebarExpanded" class="ml-4 uppercase text-sm tracking-wide truncate">
-                                    Bancos
-                                </span>
-                            </Link>
-                        </li>
-
-                        <!-- Contratos Link -->
-                        <li v-if="$page.props.auth.user.is_admin || ($page.props.auth.user.permissions && $page.props.auth.user.permissions.includes('Ver Contratos'))">
-                            <Link
-                                :href="route('contracts.index')"
-                                :class="[
-                                    route().current('contracts.index')
-                                        ? 'bg-blue-50 dark:bg-blue-900/20 text-[#264ab3] dark:text-blue-400 font-semibold shadow-sm'
-                                        : 'text-gray-600 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800/50 hover:text-[#264ab3] dark:hover:text-blue-400',
-                                    'group flex items-center rounded-md transition-colors duration-200 cursor-pointer',
-                                    isSidebarExpanded ? 'px-3 py-2.5' : 'justify-center py-3'
-                                ]"
-                                :title="!isSidebarExpanded ? 'Contratos' : ''"
-                            >
-                                <DocumentTextIcon class="h-6 w-6 flex-shrink-0" aria-hidden="true" />
-                                <span v-if="isSidebarExpanded" class="ml-4 uppercase text-sm tracking-wide truncate">
-                                    Contratos
-                                </span>
-                            </Link>
-                        </li>
-
-                        <!-- Renovaciones Link -->
-                        <li v-if="$page.props.auth.user.is_admin || ($page.props.auth.user.permissions && $page.props.auth.user.permissions.includes('Ver Contratos'))">
-                            <Link
-                                :href="route('contracts.renewals.index')"
-                                :class="[
-                                    route().current('contracts.renewals.*')
-                                        ? 'bg-blue-50 dark:bg-blue-900/20 text-[#264ab3] dark:text-blue-400 font-semibold shadow-sm'
-                                        : 'text-gray-600 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800/50 hover:text-[#264ab3] dark:hover:text-blue-400',
-                                    'group flex items-center rounded-md transition-colors duration-200 cursor-pointer',
-                                    isSidebarExpanded ? 'px-3 py-2.5' : 'justify-center py-3'
-                                ]"
-                                :title="!isSidebarExpanded ? 'Renovaciones' : ''"
-                            >
-                                <DocumentTextIcon class="h-6 w-6 flex-shrink-0" aria-hidden="true" />
-                                <span v-if="isSidebarExpanded" class="ml-4 uppercase text-sm tracking-wide truncate">
-                                    Renovaciones
-                                </span>
-                            </Link>
-                        </li>
-
-                        <!-- Facturas Link -->
-                        <li v-if="$page.props.auth.user.is_admin || ($page.props.auth.user.permissions && $page.props.auth.user.permissions.includes('Ver Facturas'))">
-                            <Link
-                                :href="route('invoices.index')"
-                                :class="[
-                                    route().current('invoices.*')
-                                        ? 'bg-blue-50 dark:bg-blue-900/20 text-[#264ab3] dark:text-blue-400 font-semibold shadow-sm'
-                                        : 'text-gray-600 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800/50 hover:text-[#264ab3] dark:hover:text-blue-400',
-                                    'group flex items-center rounded-md transition-colors duration-200 cursor-pointer',
-                                    isSidebarExpanded ? 'px-3 py-2.5' : 'justify-center py-3'
-                                ]"
-                                :title="!isSidebarExpanded ? 'Facturas' : ''"
-                            >
-                                <DocumentTextIcon class="h-6 w-6 flex-shrink-0" aria-hidden="true" />
-                                <span v-if="isSidebarExpanded" class="ml-4 uppercase text-sm tracking-wide truncate">
-                                    Facturas (CFDI)
-                                </span>
-                            </Link>
-                        </li>
-
-                        <!-- Reports Link -->
-                        <li v-if="$page.props.auth.user.can.view_reports">
-                            <Link 
-                                :href="route('reports.index')"
-                                :class="[
-                                    route().current('reports.*') 
-                                        ? 'bg-blue-50 dark:bg-blue-900/20 text-[#264ab3] dark:text-blue-400 font-semibold shadow-sm' 
-                                        : 'text-gray-600 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800/50 hover:text-[#264ab3] dark:hover:text-blue-400',
-                                    'group flex items-center rounded-md transition-colors duration-200 cursor-pointer',
-                                    isSidebarExpanded ? 'px-3 py-2.5' : 'justify-center py-3'
-                                ]"
-                                :title="!isSidebarExpanded ? 'Reportes' : ''"
-                            >
-                                <DocumentChartBarIcon class="h-6 w-6 flex-shrink-0" aria-hidden="true" />
-                                <span v-if="isSidebarExpanded" class="ml-4 uppercase text-sm tracking-wide truncate">
-                                    Reportes
-                                </span>
-                            </Link>
-                        </li>
-
-                        <!-- Clients Link -->
-                        <li v-if="$page.props.auth.user.can.view_clients">
-                            <Link 
-                                :href="route('clients.index')"
-                                :class="[
-                                    route().current('clients.*') 
-                                        ? 'bg-blue-50 dark:bg-blue-900/20 text-[#264ab3] dark:text-blue-400 font-semibold shadow-sm' 
-                                        : 'text-gray-600 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800/50 hover:text-[#264ab3] dark:hover:text-blue-400',
-                                    'group flex items-center rounded-md transition-colors duration-200 cursor-pointer',
-                                    isSidebarExpanded ? 'px-3 py-2.5' : 'justify-center py-3'
-                                ]"
-                                :title="!isSidebarExpanded ? 'Clientes' : ''"
-                            >
-                                <UsersIcon class="h-6 w-6 flex-shrink-0" aria-hidden="true" />
-                                <span v-if="isSidebarExpanded" class="ml-4 uppercase text-sm tracking-wide truncate">
-                                    Clientes
-                                </span>
-                            </Link>
-                        </li>
-                        
-                        <!-- HR Link -->
-                        <li v-if="$page.props.auth.user.is_admin || $page.props.auth.user.permissions.includes('Ver RRHH')">
-                            <Link 
-                                :href="route('employees.index')"
-                                :class="[
-                                    route().current('employees.*') 
-                                        ? 'bg-blue-50 dark:bg-blue-900/20 text-[#264ab3] dark:text-blue-400 font-semibold shadow-sm' 
-                                        : 'text-gray-600 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800/50 hover:text-[#264ab3] dark:hover:text-blue-400',
-                                    'group flex items-center rounded-md transition-colors duration-200 cursor-pointer',
-                                    isSidebarExpanded ? 'px-3 py-2.5' : 'justify-center py-3'
-                                ]"
-                                :title="!isSidebarExpanded ? 'Recursos Humanos' : ''"
-                            >
-                                <IdentificationIcon class="h-6 w-6 flex-shrink-0" aria-hidden="true" />
-                                <span v-if="isSidebarExpanded" class="ml-4 uppercase text-sm tracking-wide truncate">
-                                    RRHH
-                                </span>
-                            </Link>
-                        </li>
-                        <!-- Settings Link -->
-                        <li v-if="$page.props.auth.user.is_admin">
-                            <Link 
-                                :href="route('settings.edit')"
-                                :class="[
-                                    route().current('settings.*') 
-                                        ? 'bg-blue-50 dark:bg-blue-900/20 text-[#264ab3] dark:text-blue-400 font-semibold shadow-sm' 
-                                        : 'text-gray-600 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800/50 hover:text-[#264ab3] dark:hover:text-blue-400',
-                                    'group flex items-center rounded-md transition-colors duration-200 cursor-pointer',
-                                    isSidebarExpanded ? 'px-3 py-2.5' : 'justify-center py-3'
-                                ]"
-                                :title="!isSidebarExpanded ? 'Ajustes' : ''"
-                            >
-                                <Cog6ToothIcon class="h-6 w-6 flex-shrink-0" aria-hidden="true" />
-                                <span v-if="isSidebarExpanded" class="ml-4 uppercase text-sm tracking-wide truncate">
-                                    Ajustes
-                                </span>
-                            </Link>
-                        </li>
-
-                        <!-- Signature Templates (Admin o rol con permiso) -->
-                        <li v-if="$page.props.auth.user.is_admin || $page.props.auth.user.permissions.includes('Ver Plantillas de Firma')">
-                            <Link 
-                                :href="route('signature-templates.index')"
-                                :class="[
-                                    route().current('signature-templates.*') 
-                                        ? 'bg-blue-50 dark:bg-blue-900/20 text-[#264ab3] dark:text-blue-400 font-semibold shadow-sm' 
-                                        : 'text-gray-600 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800/50 hover:text-[#264ab3] dark:hover:text-blue-400',
-                                    'group flex items-center rounded-md transition-colors duration-200 cursor-pointer',
-                                    isSidebarExpanded ? 'px-3 py-2.5' : 'justify-center py-3'
-                                ]"
-                                :title="!isSidebarExpanded ? 'Plantillas de Firmas' : ''"
-                            >
-                                <SwatchIcon class="h-6 w-6 flex-shrink-0" aria-hidden="true" />
-                                <span v-if="isSidebarExpanded" class="ml-4 uppercase text-sm tracking-wide truncate">
-                                    Plantillas Firmas
-                                </span>
-                            </Link>
-                        </li>
-
-                        <!-- Firmas por empleado -->
-                        <li v-if="$page.props.auth.user.is_admin || $page.props.auth.user.permissions.includes('Gestionar Firmas de Empleados')">
-                            <Link
-                                :href="route('email-signatures.index')"
-                                :class="[
-                                    route().current('email-signatures.*')
-                                        ? 'bg-blue-50 dark:bg-blue-900/20 text-[#264ab3] dark:text-blue-400 font-semibold shadow-sm'
-                                        : 'text-gray-600 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800/50 hover:text-[#264ab3] dark:hover:text-blue-400',
-                                    'group flex items-center rounded-md transition-colors duration-200 cursor-pointer',
-                                    isSidebarExpanded ? 'px-3 py-2.5' : 'justify-center py-3'
-                                ]"
-                                :title="!isSidebarExpanded ? 'Firmas de Empleados' : ''"
-                            >
-                                <IdentificationIcon class="h-6 w-6 flex-shrink-0" aria-hidden="true" />
-                                <span v-if="isSidebarExpanded" class="ml-4 uppercase text-sm tracking-wide truncate">
-                                    Firmas Empleados
-                                </span>
-                            </Link>
-                        </li>
-                        </template>
-                    </ul>
-                </nav>
-            </aside>
+            <AppSidebar
+                :navigation="navigation"
+                :expanded="isSidebarExpanded"
+                :mobile-open="isMobileSidebarOpen"
+                @close-mobile="isMobileSidebarOpen = false"
+                @open-search="openSearch"
+            />
 
             <!-- Main Content Area -->
             <div class="flex-1 flex flex-col overflow-hidden bg-gray-50 dark:bg-zinc-950 relative z-10">
@@ -979,24 +483,7 @@ onMounted(() => {
                 </main>
             </div>
         </div>
+        <GlobalSearch :show="isSearchOpen" :navigation="navigation" @close="isSearchOpen = false" />
         <Toast />
     </div>
 </template>
-
-<style scoped>
-@media (max-width: 767px) {
-    aside {
-        width: 5rem !important;
-    }
-    aside span {
-        display: none !important;
-    }
-    aside a {
-        justify-content: center !important;
-        padding-left: 0 !important;
-        padding-right: 0 !important;
-        padding-top: 0.75rem !important;
-        padding-bottom: 0.75rem !important;
-    }
-}
-</style>
