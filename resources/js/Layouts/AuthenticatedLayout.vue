@@ -207,34 +207,34 @@ onMounted(() => {
     <div class="flex flex-col h-screen bg-[#f9fafb] dark:bg-zinc-950 font-sans overflow-hidden transition-colors duration-300">
         
         <!-- Topbar: spans full width -->
-        <header class="h-16 bg-white dark:bg-zinc-900 flex items-center justify-between px-4 sm:px-6 border-b border-gray-200 dark:border-zinc-800 z-30 shrink-0">
-            <div class="flex items-center">
+        <header class="h-14 md:h-16 bg-white dark:bg-zinc-900 flex items-center justify-between gap-2 px-2 sm:px-6 border-b border-gray-200 dark:border-zinc-800 z-30 shrink-0">
+            <div class="flex items-center min-w-0">
                 <!-- Sidebar Toggle -->
                 <button
                     type="button"
                     @click="toggleSidebar"
                     aria-label="Mostrar u ocultar menú"
-                    class="p-2 mr-3 bg-white dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 text-[#264ab3] dark:text-blue-400 shadow-sm hover:bg-gray-50 dark:hover:bg-zinc-700 focus:outline-none rounded-md transition-colors"
+                    class="p-1.5 md:p-2 mr-2 md:mr-3 shrink-0 bg-white dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 text-[#264ab3] dark:text-blue-400 shadow-sm hover:bg-gray-50 dark:hover:bg-zinc-700 focus:outline-none rounded-md transition-colors"
                 >
-                    <Bars3Icon class="h-6 w-6"/>
+                    <Bars3Icon class="h-5 w-5 md:h-6 md:w-6"/>
                 </button>
                 <!-- Logo -->
-                <Link :href="route('dashboard')" class="flex items-center">
-                    <ApplicationLogo class="h-8 auto dark:brightness-200" />
+                <Link :href="route('dashboard')" class="flex items-center min-w-0">
+                    <ApplicationLogo class="h-6 md:h-8 w-auto max-w-[120px] md:max-w-none dark:brightness-200" />
                 </Link>
             </div>
 
             <!-- Notifications & DarkMode & User Dropdown -->
-            <div class="flex items-center space-x-2 sm:space-x-3">
+            <div class="flex items-center gap-1 sm:gap-3 shrink-0">
 
                 <!-- Buscador en móvil (el sidebar está oculto) -->
                 <button
                     type="button"
                     @click="openSearch"
-                    class="md:hidden p-2 text-gray-400 hover:text-[#264ab3] dark:hover:text-blue-400 transition-colors focus:outline-none bg-gray-50 dark:bg-zinc-800 rounded-full"
+                    class="md:hidden p-1.5 text-gray-400 hover:text-[#264ab3] dark:hover:text-blue-400 transition-colors focus:outline-none bg-gray-50 dark:bg-zinc-800 rounded-full"
                     aria-label="Buscar"
                 >
-                    <MagnifyingGlassIcon class="h-6 w-6" />
+                    <MagnifyingGlassIcon class="h-5 w-5" />
                 </button>
                 
                 <!-- Ver como… (depuración de permisos) -->
@@ -246,13 +246,13 @@ onMounted(() => {
                                 @click="loadPreviewClients"
                                 :title="rolePreview.active ? `Viendo como ${rolePreview.roles.join(' + ')}` : 'Ver el sistema como otro rol'"
                                 :class="[
-                                    'relative p-2 rounded-full transition-colors focus:outline-none',
+                                    'relative p-1.5 md:p-2 rounded-full transition-colors focus:outline-none',
                                     rolePreview.active
                                         ? 'bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300'
                                         : 'bg-gray-50 dark:bg-zinc-800 text-gray-400 hover:text-[#264ab3] dark:hover:text-blue-400'
                                 ]"
                             >
-                                <EyeIcon class="h-6 w-6" />
+                                <EyeIcon class="h-5 w-5 md:h-6 md:w-6" />
                             </button>
                         </template>
 
@@ -337,9 +337,10 @@ onMounted(() => {
                 </div>
 
                 <!-- Dark Mode Toggle -->
-                <button 
-                    @click="toggleDarkMode" 
-                    class="p-2 text-gray-400 hover:text-[#264ab3] dark:hover:text-blue-400 transition-colors focus:outline-none bg-gray-50 dark:bg-zinc-800 rounded-full"
+                <button
+                    type="button"
+                    @click="toggleDarkMode"
+                    class="hidden md:inline-flex p-2 text-gray-400 hover:text-[#264ab3] dark:hover:text-blue-400 transition-colors focus:outline-none bg-gray-50 dark:bg-zinc-800 rounded-full"
                     :title="isDarkMode ? 'Modo Claro' : 'Modo Oscuro'"
                 >
                     <SunIcon v-if="isDarkMode" class="h-6 w-6" />
@@ -350,8 +351,8 @@ onMounted(() => {
                 <div class="relative">
                     <Dropdown align="right" width="80">
                         <template #trigger>
-                            <button type="button" class="relative p-2 text-gray-400 hover:text-[#264ab3] dark:hover:text-blue-400 transition-colors focus:outline-none bg-gray-50 dark:bg-zinc-800 rounded-full">
-                                <BellIcon class="h-6 w-6" />
+                            <button type="button" class="relative p-1.5 md:p-2 text-gray-400 hover:text-[#264ab3] dark:hover:text-blue-400 transition-colors focus:outline-none bg-gray-50 dark:bg-zinc-800 rounded-full">
+                                <BellIcon class="h-5 w-5 md:h-6 md:w-6" />
                                 <span v-if="$page.props.auth.notifications.length > 0" class="absolute top-0 right-0 block h-4 w-4 rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center border-2 border-white dark:border-zinc-900 ring-red-500">
                                     {{ $page.props.auth.notifications.length }}
                                 </span>
@@ -404,7 +405,7 @@ onMounted(() => {
                     <Dropdown align="right" width="48">
                         <template #trigger>
                             <span class="inline-flex rounded-md items-center">
-                                <button type="button" class="inline-flex items-center gap-2 border border-transparent bg-white dark:bg-zinc-900 pl-3 pr-2 py-1 text-sm font-medium text-gray-700 dark:text-gray-300 transition duration-150 ease-in-out hover:text-[#264ab3] dark:hover:text-blue-400 focus:outline-none">
+                                <button type="button" class="inline-flex items-center gap-1 md:gap-2 border border-transparent bg-white dark:bg-zinc-900 pl-1 pr-0 md:pl-3 md:pr-2 py-1 text-sm font-medium text-gray-700 dark:text-gray-300 transition duration-150 ease-in-out hover:text-[#264ab3] dark:hover:text-blue-400 focus:outline-none">
                                     <img 
                                         :src="$page.props.auth.user.profile_photo_url" 
                                         :alt="$page.props.auth.user.name" 
@@ -412,7 +413,7 @@ onMounted(() => {
                                         height="32"
                                         class="h-8 w-8 rounded-full border border-gray-200 dark:border-zinc-800 object-cover"
                                     />
-                                    <svg class="h-4 w-4 text-gray-400" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor">
+                                    <svg class="hidden md:block h-4 w-4 text-gray-400" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor">
                                         <path fill-rule="evenodd" d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clip-rule="evenodd" />
                                     </svg>
                                 </button>
@@ -424,6 +425,16 @@ onMounted(() => {
                                 <DropdownLink :href="route('profile.edit')">
                                     Mi Perfil
                                 </DropdownLink>
+                                <!-- En móvil el botón de tema vive aquí para aligerar el topbar -->
+                                <button
+                                    type="button"
+                                    @click="toggleDarkMode"
+                                    class="md:hidden flex w-full items-center gap-2 px-4 py-2 text-start text-sm leading-5 text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-zinc-800 transition"
+                                >
+                                    <SunIcon v-if="isDarkMode" class="h-4 w-4" />
+                                    <MoonIcon v-else class="h-4 w-4" />
+                                    {{ isDarkMode ? 'Modo claro' : 'Modo oscuro' }}
+                                </button>
                                 <DropdownLink :href="route('logout')" method="post" as="button">
                                     Cerrar Sesión
                                 </DropdownLink>
@@ -473,12 +484,12 @@ onMounted(() => {
             <!-- Main Content Area -->
             <div class="flex-1 flex flex-col overflow-hidden bg-gray-50 dark:bg-zinc-950 relative z-10">
                 <!-- Page Header -->
-                <div class="bg-white dark:bg-zinc-900 px-4 py-6 sm:px-6 lg:px-8 border-b border-gray-200 dark:border-zinc-800" v-if="$slots.header">
+                <div class="page-header bg-white dark:bg-zinc-900 px-4 py-4 sm:px-6 sm:py-6 lg:px-8 border-b border-gray-200 dark:border-zinc-800" v-if="$slots.header">
                     <slot name="header" />
                 </div>
 
                 <!-- Page Main Content -->
-                <main class="flex-1 overflow-x-hidden overflow-y-auto p-4 sm:p-6 lg:p-8">
+                <main class="flex-1 overflow-x-hidden overflow-y-auto p-3 sm:p-6 lg:p-8">
                     <slot />
                 </main>
             </div>
@@ -487,3 +498,65 @@ onMounted(() => {
         <Toast />
     </div>
 </template>
+
+<style>
+/*
+ * Headers de módulo en móvil.
+ *
+ * Las ~67 páginas pasan su header por el slot `header` y la mayoría usa
+ * `flex justify-between items-center` sin `flex-wrap`: en pantallas angostas
+ * los filtros y botones se salían de la pantalla. En vez de tocar cada
+ * página, aquí se hace que el header se apile: título arriba, acciones
+ * abajo y envolviéndose en varias líneas si no caben. Sin `scoped` porque
+ * el contenido del slot pertenece a cada página.
+ */
+@media (max-width: 767px) {
+    .page-header > .flex,
+    .page-header > div > .flex {
+        flex-wrap: wrap;
+        gap: 0.75rem;
+    }
+    .page-header > .flex > *,
+    .page-header > div > .flex > * {
+        min-width: 0;
+        max-width: 100%;
+    }
+    /* Grupo de acciones (2º hijo): ocupa todo el ancho y se envuelve. */
+    .page-header > .flex > .flex:last-child:not(:first-child) {
+        width: 100%;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+    }
+    /* Los `space-x-*` dejan margen izquierdo al envolverse: se reemplaza por gap. */
+    .page-header [class*="space-x-"] > :not([hidden]) ~ :not([hidden]) {
+        margin-left: 0 !important;
+    }
+    .page-header [class*="space-x-"] {
+        flex-wrap: wrap;
+        gap: 0.5rem;
+    }
+    /* Controles de ancho fijo (p. ej. w-[220px]) se adaptan al ancho disponible. */
+    .page-header > .flex > .flex:last-child > * {
+        flex: 1 1 auto;
+    }
+    .page-header > .flex > .flex:last-child > a,
+    .page-header > .flex > .flex:last-child > button {
+        justify-content: center;
+    }
+    .page-header > .flex > .flex:last-child select {
+        width: 100%;
+    }
+    /* Listas desplegables (p. ej. filtro de clientes) dentro del ancho de pantalla. */
+    .page-header .absolute {
+        max-width: calc(100vw - 2rem);
+    }
+    .page-header select,
+    .page-header input:not([type="checkbox"]):not([type="radio"]) {
+        max-width: 100%;
+    }
+    .page-header h2 {
+        font-size: 1.25rem;
+        line-height: 1.75rem;
+    }
+}
+</style>
