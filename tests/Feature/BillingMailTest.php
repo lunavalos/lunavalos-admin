@@ -79,8 +79,12 @@ class BillingMailTest extends TestCase
             'description' => 'Agosto', 'save_new' => true,
         ])->assertSessionHasNoErrors();
 
-        Mail::assertSent(BillingDocumentMail::class, fn ($m) => $m->hasTo('dueno@demo.mx') && $m->hasTo('contadora@demo.mx') && $m->hasTo('pagos@demo.mx')
-            && $m->subjectLine === 'Solicitud de pago agosto' && count($m->files) === 1 && str_ends_with($m->files[0]['name'], '.pdf'));
+        // Uno por destinatario, cada quien solo, y una copia a facturación.
+        Mail::assertSentCount(4);
+        foreach (['dueno@demo.mx', 'contadora@demo.mx', 'pagos@demo.mx', 'facturacion@lunavalos.com'] as $email) {
+            Mail::assertSent(BillingDocumentMail::class, fn ($m) => $m->hasTo($email) && count($m->to) === 1 && ! $m->bcc && ! $m->cc
+                && $m->subjectLine === 'Solicitud de pago agosto' && count($m->files) === 1 && str_ends_with($m->files[0]['name'], '.pdf'));
+        }
 
         $delivery = EmailDelivery::sole();
         $this->assertSame(['dueno@demo.mx', 'contadora@demo.mx', 'pagos@demo.mx'], $delivery->recipients);
@@ -107,8 +111,11 @@ class BillingMailTest extends TestCase
             'recipients' => ['dueno@demo.mx', 'contadora@demo.mx'], 'subject' => 'Factura R7', 'message' => 'Adjunto', 'attach_xml' => true, 'copy_me' => true,
         ])->assertSessionHasNoErrors();
 
-        Mail::assertSent(BillingDocumentMail::class, fn ($m) => $m->hasTo('contadora@demo.mx') && $m->hasBcc($this->admin->email)
+        Mail::assertSentCount(3);
+        Mail::assertSent(BillingDocumentMail::class, fn ($m) => $m->hasTo('contadora@demo.mx') && count($m->to) === 1 && ! $m->bcc
             && collect($m->files)->pluck('name')->all() === ['Factura-R7.pdf', 'Factura-R7.xml']);
+        // La copia de facturación lleva la copia oculta de quien envía.
+        Mail::assertSent(BillingDocumentMail::class, fn ($m) => $m->hasTo('facturacion@lunavalos.com') && $m->hasBcc($this->admin->email));
         $this->assertSame('invoice', EmailDelivery::sole()->document_type);
     }
 

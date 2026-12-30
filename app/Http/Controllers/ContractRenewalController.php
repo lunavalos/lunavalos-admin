@@ -164,24 +164,29 @@ class ContractRenewalController extends Controller implements HasMiddleware
         $pdfContent  = \Barryvdh\DomPDF\Facade\Pdf::loadView('pdf.receipt', $receiptData)->output();
 
         try {
-            // Al correo del cliente y a sus contactos que reciben recibos.
-            \Illuminate\Support\Facades\Mail::to(\App\Models\ClientContact::receiptRecipientsFor($client))
-                ->cc('ventas@lunavalos.com')
-                ->send(new \App\Mail\RenewalReceiptMail(
+            // Al cliente y a sus contactos que reciben recibos, a cada uno por separado; ventas y facturación reciben copia.
+            $result = \App\Support\Mail\SeparateMailer::send(
+                \App\Models\ClientContact::receiptRecipientsFor($client),
+                fn () => new \App\Mail\RenewalReceiptMail(
                     $client,
                     $receiptData['service_name'],
                     $receiptData['amount'],
                     $receiptData['billing_type'],
                     $pdfContent,
                     $receiptData['currency']
-                ));
+                ),
+                ['ventas@lunavalos.com', config('mail.billing_copy')],
+            );
+            if (! $result['sent']) {
+                throw new \RuntimeException(collect($result['failed'])->map(fn ($m, $e) => "{$e}: {$m}")->implode(' | '));
+            }
 
             $contract->update([
                 'renewal_status'           => 'notified',
                 'renewal_last_notified_at' => now(),
             ]);
 
-            return back()->with('message', '¡Correo enviado a ' . implode(', ', \App\Models\ClientContact::receiptRecipientsFor($client)) . ' con éxito!');
+            return back()->with('message', '¡Correo enviado a ' . implode(', ', $result['sent']) . ' con éxito!');
         } catch (\Exception $e) {
             return back()->with('error', 'Error al enviar el correo: ' . $e->getMessage());
         }

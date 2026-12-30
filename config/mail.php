@@ -115,4 +115,10 @@ return [
         'name' => env('MAIL_FROM_NAME', 'Example'),
     ],
 
+    /*
+    | Copia de cada factura, complemento o recibo que se envía a clientes.
+    */
+
+    'billing_copy' => env('MAIL_BILLING_COPY', 'facturacion@lunavalos.com'),
+
 ];

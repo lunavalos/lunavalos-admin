@@ -205,6 +205,7 @@ class PaymentController extends Controller implements HasMiddleware
                 'complement' => \App\Http\Controllers\BillingMailController::deliveriesFor('complement', $invoices->pluck('complements')->flatten(1)->pluck('id')),
                 'receipt'    => \App\Http\Controllers\BillingMailController::deliveriesFor('receipt', $payments->pluck('id')),
             ],
+            'billingCopy' => config('mail.billing_copy'),
             'receiptDefaults' => $payments->mapWithKeys(fn ($p) => [$p->id => \App\Support\Billing\ReceiptText::forPayment($p)]),
             'splittable'      => app(\App\Actions\Payments\SplitPaymentsByBillingProfile::class)->splittable($contract)->count(),
             'satRegimes'      => config('sat.tax_regimes'),

@@ -428,17 +428,22 @@ class FinanceController extends Controller implements HasMiddleware
         $pdfContent = \Barryvdh\DomPDF\Facade\Pdf::loadView('pdf.receipt', $receiptData)->output();
 
         try {
-            // Al correo del cliente y a sus contactos que reciben recibos.
-            \Illuminate\Support\Facades\Mail::to(\App\Models\ClientContact::receiptRecipientsFor($client))
-                ->cc('ventas@lunavalos.com')
-                ->send(new \App\Mail\RenewalReceiptMail(
+            // Al cliente y a sus contactos que reciben recibos, a cada uno por separado; ventas y facturación reciben copia.
+            $result = \App\Support\Mail\SeparateMailer::send(
+                \App\Models\ClientContact::receiptRecipientsFor($client),
+                fn () => new \App\Mail\RenewalReceiptMail(
                     $client,
                     $request->input('service', $groupByDate ? 'Recibo de Servicios Agrupados' : 'Recibo de Servicios'),
                     $groupByDate ? $totalAmount : $serviceAmount,
                     $request->input('type', $billingType ?? 'unique'),
                     $pdfContent,
                     $receiptCurrency
-                ));
+                ),
+                ['ventas@lunavalos.com', config('mail.billing_copy')],
+            );
+            if (! $result['sent']) {
+                throw new \RuntimeException(collect($result['failed'])->map(fn ($m, $e) => "{$e}: {$m}")->implode(' | '));
+            }
 
             if (!empty($services)) {
                 \App\Models\ClientService::where('client_id', $client->id)
@@ -450,7 +455,7 @@ class FinanceController extends Controller implements HasMiddleware
                     ->update(['renewal_email_sent_at' => now()]);
             }
 
-            return back()->with('message', '¡Recibo enviado a ' . implode(', ', \App\Models\ClientContact::receiptRecipientsFor($client)) . ' con éxito!');
+            return back()->with('message', '¡Recibo enviado a ' . implode(', ', $result['sent']) . ' con éxito!');
         } catch (\Exception $e) {
             return back()->with('error', 'Fallo de conexión SMTP o al enviar: ' . $e->getMessage());
         }

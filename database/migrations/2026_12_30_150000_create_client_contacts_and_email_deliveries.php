@@ -39,7 +39,7 @@ return new class extends Migration
             $table->json('recipients');
             $table->string('subject');
             $table->foreignId('user_id')->nullable()->constrained()->nullOnDelete();
-            $table->string('status', 8)->default('sent');   // sent | failed
+            $table->string('status', 8)->default('sent');   // sent | partial | failed
             $table->text('error')->nullable();
             $table->timestamps();
 

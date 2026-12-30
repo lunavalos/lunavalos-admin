@@ -11,10 +11,10 @@ use App\Models\Invoice;
 use App\Models\PaymentComplement;
 use App\Services\Facturama\FacturamaClient;
 use App\Support\Billing\PaymentReceiptPdf;
+use App\Support\Mail\SeparateMailer;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controllers\HasMiddleware;
 use Illuminate\Routing\Controllers\Middleware;
-use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
 
 /**
@@ -179,25 +179,29 @@ class BillingMailController extends Controller implements HasMiddleware
             return back()->withErrors(['send' => 'No se encontraron el PDF ni el XML de este CFDI.']);
         }
         $user = $request->user();
-        $mail = new BillingDocumentMail($data['subject'], $data['message'], $files, $user?->email);
+        $copies = array_filter([config('mail.billing_copy'), ! empty($data['copy_me']) ? $user?->email : null]);
 
-        try {
-            $pending = Mail::to($data['recipients']);
-            if (! empty($data['copy_me']) && $user?->email) {
-                $pending->bcc($user->email);
-            }
-            $pending->send($mail);
-        } catch (\Throwable $e) {
-            report($e);
+        // Cada destinatario recibe su propio correo; facturación, una copia.
+        $result = SeparateMailer::send(
+            $data['recipients'],
+            fn () => new BillingDocumentMail($data['subject'], $data['message'], $files, $user?->email),
+            $copies,
+        );
+        // Si solo falló la copia interna, para el cliente el envío salió bien.
+        $failedRecipients = array_intersect_key($result['failed'], array_flip($data['recipients']));
+        $errors = collect($result['failed'])->map(fn ($msg, $email) => "{$email}: {$msg}")->implode(' | ');
+
+        if (! $result['sent']) {
             EmailDelivery::create(['client_id' => $client?->id, 'document_type' => $type, 'document_id' => $id,
                 'recipients' => $data['recipients'], 'subject' => $data['subject'], 'user_id' => $user?->id,
-                'status' => 'failed', 'error' => mb_substr($e->getMessage(), 0, 1000)]);
+                'status' => 'failed', 'error' => mb_substr($errors, 0, 1000)]);
 
-            return back()->withErrors(['send' => 'No se pudo enviar el correo: ' . $e->getMessage()]);
+            return back()->withErrors(['send' => 'No se pudo enviar el correo: ' . $errors]);
         }
 
         EmailDelivery::create(['client_id' => $client?->id, 'document_type' => $type, 'document_id' => $id,
-            'recipients' => $data['recipients'], 'subject' => $data['subject'], 'user_id' => $user?->id]);
+            'recipients' => $result['sent'], 'subject' => $data['subject'], 'user_id' => $user?->id,
+            'status' => $failedRecipients ? 'partial' : 'sent', 'error' => $errors !== '' ? mb_substr($errors, 0, 1000) : null]);
 
         // Los correos escritos a mano se guardan como contactos del cliente.
         $saved = 0;
@@ -209,6 +213,12 @@ class BillingMailController extends Controller implements HasMiddleware
             }
         }
 
-        return back()->with('success', 'Enviado a ' . implode(', ', $data['recipients']) . '.' . ($saved ? " Se guardaron {$saved} correos nuevos en sus contactos." : ''));
+        $message = 'Enviado por separado a ' . implode(', ', $result['sent']) . '.'
+            . ($saved ? " Se guardaron {$saved} correos nuevos en sus contactos." : '');
+        if ($result['failed']) {
+            return back()->with('success', $message)->withErrors(['send' => 'No se pudo enviar a: ' . $errors]);
+        }
+
+        return back()->with('success', $message);
     }
 }

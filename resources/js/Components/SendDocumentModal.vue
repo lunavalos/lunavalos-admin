@@ -25,6 +25,7 @@ const props = defineProps({
 });
 const emit = defineEmits(['close']);
 const page = usePage();
+const billingCopy = computed(() => page.props.billingCopy ?? 'facturacion@lunavalos.com');
 
 const form = useForm({ recipients: [], subject: '', message: '', copy_me: false, save_new: true, attach_xml: true, title: '', description: '' });
 const extra = ref('');
@@ -127,13 +128,14 @@ const submit = () => {
 
                 <div class="flex flex-wrap gap-4 text-sm">
                     <label v-if="withXml" class="flex items-center gap-2"><input type="checkbox" v-model="form.attach_xml" class="rounded" /> Adjuntar XML</label>
-                    <label class="flex items-center gap-2"><input type="checkbox" v-model="form.copy_me" class="rounded" /> Enviarme copia oculta</label>
+                    <label class="flex items-center gap-2"><input type="checkbox" v-model="form.copy_me" class="rounded" /> Enviarme copia</label>
                 </div>
+                <p class="text-xs text-gray-500">Cada destinatario recibe su propio correo, sin ver a los demás. Siempre se envía una copia a {{ billingCopy }}.</p>
 
                 <div v-if="history.length" class="text-xs text-gray-500 border-t pt-2">
                     <p class="font-medium text-gray-600">Ya se envió:</p>
-                    <p v-for="(h, i) in history" :key="i" :class="h.status === 'failed' ? 'text-rose-600' : ''">
-                        {{ h.at }} · {{ h.recipients.join(', ') }} · {{ h.user }}<span v-if="h.status === 'failed'"> · falló: {{ h.error }}</span>
+                    <p v-for="(h, i) in history" :key="i" :class="h.status === 'failed' ? 'text-rose-600' : (h.status === 'partial' ? 'text-amber-700' : '')">
+                        {{ h.at }} · {{ h.recipients.join(', ') }} · {{ h.user }}<span v-if="h.error"> · falló: {{ h.error }}</span>
                     </p>
                 </div>
 
