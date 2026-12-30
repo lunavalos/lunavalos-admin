@@ -98,6 +98,12 @@ class Client extends Model
     ];
 
     /** The primary (legacy) single user linked to this client via clients.user_id */
+    /** Las razones sociales con que factura y paga, cuando tiene varias. */
+    public function billingProfiles(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(ClientBillingProfile::class);
+    }
+
     /** Con qué emisor (RFC propio) se le factura por omisión. */
     public function fiscalEntity(): \Illuminate\Database\Eloquent\Relations\BelongsTo
     {

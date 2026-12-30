@@ -30,6 +30,10 @@ class BankMovement extends Model
         'raw',
     ];
 
+    protected $attributes = [
+        'reconciliation_status' => 'pendiente',
+    ];
+
     protected $casts = [
         'date'          => 'date:Y-m-d',
         'amount'        => 'decimal:2',

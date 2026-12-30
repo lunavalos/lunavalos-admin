@@ -150,7 +150,7 @@ class PaymentController extends Controller implements HasMiddleware
         ]);
 
         $payments = $contract->payments()
-            ->with(['registeredBy:id,name'])
+            ->with(['registeredBy:id,name', 'billingProfile:id,name,rfc,legal_name'])
             ->orderByRaw('COALESCE(due_date, paid_at, created_at) ASC')
             ->get();
 
@@ -195,6 +195,13 @@ class PaymentController extends Controller implements HasMiddleware
             ],
             'paymentMethods' => ClientPayment::METHODS,
             'types'          => ClientPayment::TYPES,
+            // Razones sociales del cliente (si factura con varias empresas).
+            'billingProfiles' => $contract->client
+                ? $contract->client->billingProfiles()->orderBy('id')->get()
+                : [],
+            'splittable'      => app(\App\Actions\Payments\SplitPaymentsByBillingProfile::class)->splittable($contract)->count(),
+            'satRegimes'      => config('sat.tax_regimes'),
+            'cfdiUses'        => config('sat.cfdi_uses'),
             // Emisores (multiemisor) para escoger con qué RFC timbrar.
             'issuers'        => \App\Models\FiscalEntity::where('is_active', true)->orderBy('name')
                 ->get(['id', 'name', 'rfc', 'tax_regime', 'tax_zip_code', 'csd_uploaded_at']),

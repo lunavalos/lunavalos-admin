@@ -11,7 +11,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  */
 class ClientBankIdentifier extends Model
 {
-    protected $fillable = ['client_id', 'kind', 'value'];
+    protected $fillable = ['client_id', 'billing_profile_id', 'kind', 'value'];
 
     public const KINDS = ['account', 'name', 'rfc'];
 

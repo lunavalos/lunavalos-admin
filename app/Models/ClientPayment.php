@@ -9,6 +9,7 @@ class ClientPayment extends Model
 {
     protected $fillable = [
         'client_id',
+        'billing_profile_id',
         'contract_id',
         'quote_id',
         'registered_by_user_id',
@@ -51,6 +52,12 @@ class ClientPayment extends Model
     public function client(): BelongsTo
     {
         return $this->belongsTo(Client::class);
+    }
+
+    /** La razón social del cliente que factura y paga este pago (si tiene varias). */
+    public function billingProfile(): BelongsTo
+    {
+        return $this->belongsTo(ClientBillingProfile::class, 'billing_profile_id');
     }
 
     public function contract(): BelongsTo

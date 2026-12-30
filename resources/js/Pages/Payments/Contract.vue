@@ -13,6 +13,10 @@ const props = defineProps({
     paymentMethods: { type: Array,  default: () => [] },
     types:          { type: Array,  default: () => [] },
     issuers:        { type: Array,  default: () => [] },
+    billingProfiles: { type: Array, default: () => [] },
+    splittable:     { type: Number, default: 0 },
+    satRegimes:     { type: Object, default: () => ({}) },
+    cfdiUses:       { type: Object, default: () => ({}) },
 });
 
 const { fmt: _fmtMoney } = useMoney();
@@ -140,7 +144,8 @@ const invoiceTaxes = computed(() => {
     if (!p) return null;
     const sub = Math.round(Number(p.amount) * 100);
     const iva = Math.round(sub * 0.16);
-    const moral = (props.contract.client?.rfc || '').trim().length === 12;
+    // El receptor es la razón social del pago si tiene una; si no, el cliente.
+    const moral = (p.billing_profile?.rfc || props.contract.client?.rfc || '').trim().length === 12;
     const regime = selectedIssuer.value?.tax_regime;
     let isr = 0, ivaRet = 0;
     if (moral && regime === '626') isr = Math.round(sub * 0.0125);
@@ -186,6 +191,39 @@ const submitComplement = () => {
 const cancelComplement = (c) => {
     if (!confirm(`¿Cancelar ante el SAT el complemento ${c.series}${c.folio}? La factura vuelve a deber ese monto.`)) return;
     router.post(route('complements.cancel', c.id), {}, { preserveScroll: true });
+};
+
+// ----- Razones sociales de facturación -----
+const activeProfiles = computed(() => props.billingProfiles.filter(b => b.is_active));
+const sharesTotal = computed(() => activeProfiles.value.reduce((s, b) => s + Number(b.share_amount || 0), 0));
+const profileModal = ref(false);
+const editingProfile = ref(null);
+const profileForm = useForm({ name: '', legal_name: '', rfc: '', tax_regime: '601', cfdi_use: 'G03', tax_zip_code: '', email: '', share_amount: '', is_active: true });
+const openProfile = (b = null) => {
+    editingProfile.value = b;
+    profileForm.reset();
+    profileForm.clearErrors();
+    if (b) Object.keys(profileForm.data()).forEach(k => { profileForm[k] = b[k] ?? ''; });
+    profileModal.value = true;
+};
+const saveProfile = () => {
+    const opts = { preserveScroll: true, onSuccess: () => { profileModal.value = false; } };
+    editingProfile.value
+        ? profileForm.put(route('billing-profiles.update', editingProfile.value.id), opts)
+        : profileForm.post(route('billing-profiles.store', props.contract.client.id), opts);
+};
+const removeProfile = (b) => {
+    if (!confirm(`¿Quitar la razón social ${b.name}? Si ya tiene pagos, solo se desactiva.`)) return;
+    router.delete(route('billing-profiles.destroy', b.id), { preserveScroll: true });
+};
+const splitPayments = () => {
+    const parts = activeProfiles.value.map(b => `${b.name} ${fmtMoney(b.share_amount)}`).join(' + ');
+    if (!confirm(`¿Repartir ${props.splittable} pagos programados en ${activeProfiles.value.length} razones sociales?\n\n${parts}\n\nCada una tendrá su propio pago, su factura y su depósito.`)) return;
+    router.post(route('contracts.payments.split', props.contract.id), {}, { preserveScroll: true });
+};
+const mergePayments = () => {
+    if (!confirm('¿Volver a juntar en un solo pago lo repartido que sigue programado (sin factura ni depósito)?')) return;
+    router.post(route('contracts.payments.merge', props.contract.id), {}, { preserveScroll: true });
 };
 
 // Solicitud de pago / recibo (PDF en la moneda original del pago).
@@ -352,6 +390,41 @@ const paymentReceiptUrl = (p) => route('payments.receipt', p.id);
                         <p v-if="contract.client.rfc" class="text-xs text-gray-500 mt-2">RFC: {{ contract.client.rfc }}</p>
                     </div>
 
+                    <!-- Razones sociales que facturan -->
+                    <div v-if="contract.client" class="bg-white rounded-lg shadow p-5">
+                        <div class="flex items-center justify-between mb-2">
+                            <h4 class="font-semibold text-gray-700 uppercase text-xs tracking-wide">Razones sociales que facturan</h4>
+                            <button @click="openProfile()" class="text-xs text-[#264ab3] hover:underline">+ Agregar</button>
+                        </div>
+                        <p v-if="!billingProfiles.length" class="text-xs text-gray-500">
+                            Si el cliente paga desde varias empresas (cada una con su factura), agrégalas aquí con su parte de la mensualidad.
+                        </p>
+                        <ul class="divide-y text-sm">
+                            <li v-for="b in billingProfiles" :key="b.id" class="py-1.5" :class="{ 'opacity-50': !b.is_active }">
+                                <div class="flex justify-between gap-2">
+                                    <span class="font-medium text-gray-800">{{ b.name }}</span>
+                                    <span class="text-gray-700">{{ b.share_amount ? fmtMoney(b.share_amount) : '—' }}</span>
+                                </div>
+                                <p class="text-xs text-gray-500">{{ b.rfc }} · CP {{ b.tax_zip_code }} · {{ b.tax_regime }} · {{ b.cfdi_use }}</p>
+                                <div class="text-xs space-x-2">
+                                    <button @click="openProfile(b)" class="text-gray-500 hover:underline">Editar</button>
+                                    <button @click="removeProfile(b)" class="text-gray-400 hover:text-rose-600">Quitar</button>
+                                </div>
+                            </li>
+                        </ul>
+                        <template v-if="activeProfiles.length >= 2">
+                            <p class="text-xs mt-2" :class="Math.abs(sharesTotal - contract.monthly_amount) < 0.01 ? 'text-emerald-700' : 'text-amber-700'">
+                                Suman {{ fmtMoney(sharesTotal) }} antes de IVA · mensualidad del contrato {{ fmtMoney(contract.monthly_amount) }}
+                                <span v-if="Math.abs(sharesTotal - contract.monthly_amount) >= 0.01">(se repartirá en proporción)</span>
+                            </p>
+                            <button v-if="splittable" @click="splitPayments" class="mt-2 w-full px-3 py-1.5 rounded bg-[#264ab3] text-white text-xs">
+                                Repartir {{ splittable }} pagos programados entre las {{ activeProfiles.length }} razones sociales
+                            </button>
+                            <button @click="mergePayments" class="mt-1 w-full text-xs text-gray-400 hover:text-gray-600">Volver a juntar los pagos repartidos</button>
+                        </template>
+                        <p v-if="$page.props.errors.split" class="text-xs text-rose-600 mt-2">{{ $page.props.errors.split }}</p>
+                    </div>
+
                     <div class="bg-amber-50 border border-amber-200 rounded-lg p-5 text-center">
                         <p class="text-xs text-amber-800 uppercase tracking-wide">Saldo pendiente</p>
                         <p class="text-2xl font-bold text-amber-700 mt-1">{{ fmtMoney(totals.pending) }}</p>
@@ -462,7 +535,9 @@ const paymentReceiptUrl = (p) => route('payments.receipt', p.id);
             <div v-if="invoiceTarget" class="p-6 space-y-4">
                 <div>
                     <h3 class="font-semibold text-lg">Emitir CFDI</h3>
-                    <p class="text-sm text-gray-500">{{ invoiceTarget.concept }} · {{ contract.client?.legal_name || contract.client?.business_name }} ({{ contract.client?.rfc || 'sin RFC' }})</p>
+                    <p class="text-sm text-gray-500">{{ invoiceTarget.concept }} · se factura a
+                        <strong>{{ invoiceTarget.billing_profile?.legal_name || contract.client?.legal_name || contract.client?.business_name }}</strong>
+                        ({{ invoiceTarget.billing_profile?.rfc || contract.client?.rfc || 'sin RFC' }})</p>
                     <p v-if="invoiceTarget.status === 'programado'" class="text-xs text-amber-700 mt-1">Es por adelantado: el pago quedará facturado y, cuando llegue el depósito, lo concilias.</p>
                 </div>
                 <div>
@@ -528,6 +603,60 @@ const paymentReceiptUrl = (p) => route('payments.receipt', p.id);
                 <div class="flex justify-end gap-2 pt-2">
                     <button type="button" @click="complementTarget = null" class="px-4 py-2 text-sm text-gray-600">Cancelar</button>
                     <button type="submit" :disabled="complementForm.processing" class="px-4 py-2 rounded bg-purple-700 text-white text-sm">{{ complementForm.processing ? 'Timbrando…' : 'Timbrar complemento' }}</button>
+                </div>
+            </form>
+        </Modal>
+        <!-- Modal razón social -->
+        <Modal :show="profileModal" @close="profileModal = false" max-width="lg">
+            <form @submit.prevent="saveProfile" class="p-6 space-y-3">
+                <h3 class="font-semibold text-lg">{{ editingProfile ? 'Editar razón social' : 'Nueva razón social que factura' }}</h3>
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-xs font-medium text-gray-600">Nombre corto</label>
+                        <input v-model="profileForm.name" placeholder="Kandado Operativo" class="mt-1 w-full rounded border-gray-300 text-sm" />
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-gray-600">Su parte por mensualidad (antes de IVA)</label>
+                        <input v-model="profileForm.share_amount" type="number" step="0.01" min="0" placeholder="7000" class="mt-1 w-full rounded border-gray-300 text-sm" />
+                    </div>
+                </div>
+                <div>
+                    <label class="block text-xs font-medium text-gray-600">Razón social (como en su constancia, sin «SA de CV»)</label>
+                    <input v-model="profileForm.legal_name" class="mt-1 w-full rounded border-gray-300 text-sm" />
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-xs font-medium text-gray-600">RFC</label>
+                        <input v-model="profileForm.rfc" maxlength="13" class="mt-1 w-full rounded border-gray-300 text-sm uppercase" />
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-gray-600">CP fiscal</label>
+                        <input v-model="profileForm.tax_zip_code" maxlength="5" class="mt-1 w-full rounded border-gray-300 text-sm" />
+                    </div>
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-xs font-medium text-gray-600">Régimen fiscal</label>
+                        <select v-model="profileForm.tax_regime" class="mt-1 w-full rounded border-gray-300 text-sm">
+                            <option v-for="(r, code) in satRegimes" :key="code" :value="code">{{ code }} — {{ r.label }}</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-gray-600">Uso de CFDI</label>
+                        <select v-model="profileForm.cfdi_use" class="mt-1 w-full rounded border-gray-300 text-sm">
+                            <option v-for="(label, code) in cfdiUses" :key="code" :value="code">{{ code }} — {{ label }}</option>
+                        </select>
+                    </div>
+                </div>
+                <div>
+                    <label class="block text-xs font-medium text-gray-600">Correo para su factura</label>
+                    <input v-model="profileForm.email" type="email" class="mt-1 w-full rounded border-gray-300 text-sm" />
+                </div>
+                <label class="flex items-center gap-2 text-sm"><input type="checkbox" v-model="profileForm.is_active" class="rounded" /> Activa</label>
+                <p v-for="(e, k) in profileForm.errors" :key="k" class="text-xs text-rose-600">{{ e }}</p>
+                <div class="flex justify-end gap-2 pt-2">
+                    <button type="button" @click="profileModal = false" class="px-4 py-2 text-sm text-gray-600">Cancelar</button>
+                    <button type="submit" :disabled="profileForm.processing" class="px-4 py-2 rounded bg-[#264ab3] text-white text-sm">Guardar</button>
                 </div>
             </form>
         </Modal>

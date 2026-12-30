@@ -6,6 +6,7 @@ use App\Models\BankAccount;
 use App\Models\BankMovement;
 use App\Models\Client;
 use App\Models\ClientBankIdentifier;
+use App\Models\ClientBillingProfile;
 use App\Models\ClientPayment;
 use App\Services\Facturama\CfdiTaxes;
 use Illuminate\Support\Carbon;
@@ -50,21 +51,37 @@ class PaymentMatcher
     private Collection $openPayments;
     /** Pagos ya propuestos en esta corrida, para no proponer el mismo a dos depósitos. */
     private array $used = [];
+    /** La razón social reconocida en el último `identify()`, si fue una. */
+    private ?int $profile = null;
+    /** Por cliente, la razón social del nombre que mejor empató en `bestClients()`. */
+    private array $bestProfile = [];
 
     public function __construct()
     {
-        foreach (ClientBankIdentifier::all(['client_id', 'kind', 'value']) as $id) {
-            $this->identifiers["{$id->kind}:{$id->value}"] = $id->client_id;
+        foreach (ClientBankIdentifier::all(['client_id', 'billing_profile_id', 'kind', 'value']) as $id) {
+            $this->identifiers["{$id->kind}:{$id->value}"] = [$id->client_id, $id->billing_profile_id];
         }
 
         foreach (Client::query()->get(['id', 'business_name', 'legal_name', 'contact_name', 'rfc']) as $client) {
             if ($client->rfc) {
-                $this->identifiers['rfc:' . strtoupper(trim($client->rfc))] ??= $client->id;
+                $this->identifiers['rfc:' . strtoupper(trim($client->rfc))] ??= [$client->id, null];
             }
             foreach ([$client->legal_name, $client->business_name, $client->contact_name] as $name) {
                 $tokens = self::tokens($name);
                 if ($tokens) {
-                    $this->clientNames[$client->id][] = ['tokens' => $tokens, 'key' => implode(' ', $tokens)];
+                    $this->clientNames[$client->id][] = ['tokens' => $tokens, 'key' => implode(' ', $tokens), 'profile' => null];
+                }
+            }
+        }
+
+        // Las razones sociales con que factura y paga un cliente: su RFC y su
+        // nombre llevan al cliente y, además, a cuál de sus empresas pagó.
+        foreach (ClientBillingProfile::where('is_active', true)->get(['id', 'client_id', 'rfc', 'legal_name', 'name']) as $profile) {
+            $this->identifiers['rfc:' . strtoupper(trim($profile->rfc))] = [$profile->client_id, $profile->id];
+            foreach ([$profile->legal_name, $profile->name] as $name) {
+                $tokens = self::tokens($name);
+                if ($tokens) {
+                    $this->clientNames[$profile->client_id][] = ['tokens' => $tokens, 'key' => implode(' ', $tokens), 'profile' => $profile->id];
                 }
             }
         }
@@ -74,7 +91,7 @@ class PaymentMatcher
             ->all();
 
         $this->openPayments = self::openPaymentsQuery()
-            ->get(['id', 'client_id', 'contract_id', 'concept', 'amount', 'currency', 'exchange_rate', 'due_date', 'status']);
+            ->get(['id', 'client_id', 'billing_profile_id', 'contract_id', 'concept', 'amount', 'currency', 'exchange_rate', 'due_date', 'status']);
 
         // Lo que ya está propuesto a otro depósito pendiente no se vuelve a proponer.
         $this->used = BankMovement::query()
@@ -111,7 +128,7 @@ class PaymentMatcher
             [$clientId, $why, $candidates] = $this->identify($movement);
 
             if ($clientId !== null) {
-                [$payment, $amountWhy] = $this->pickPayment($movement, [$clientId]);
+                [$payment, $amountWhy] = $this->pickPayment($movement, [$clientId], $this->profile);
                 $why .= ' · ' . ($amountWhy ?? 'sin pago abierto con ese monto');
             } elseif ($candidates) {
                 // El nombre se parece a varios: el monto decide, si decide.
@@ -139,11 +156,21 @@ class PaymentMatcher
     /** @return array{0:?int,1:?string,2:int[]} cliente, por qué y, si no hay uno claro, candidatos. */
     private function identify(BankMovement $movement): array
     {
-        if ($movement->counterparty_rfc && ($id = $this->identifiers['rfc:' . $movement->counterparty_rfc] ?? null)) {
-            return [$id, 'Cliente reconocido por RFC', []];
+        $this->profile = null;
+        $known = function (?array $hit, string $why) {
+            if (! $hit) {
+                return null;
+            }
+            $this->profile = $hit[1];
+
+            return [$hit[0], $why . ($hit[1] ? ' (' . $this->profileName($hit[1]) . ')' : ''), []];
+        };
+
+        if ($movement->counterparty_rfc && ($r = $known($this->identifiers['rfc:' . $movement->counterparty_rfc] ?? null, 'Cliente reconocido por RFC'))) {
+            return $r;
         }
-        if ($movement->counterparty_account && ($id = $this->identifiers['account:' . $movement->counterparty_account] ?? null)) {
-            return [$id, 'Cliente reconocido por su cuenta', []];
+        if ($movement->counterparty_account && ($r = $known($this->identifiers['account:' . $movement->counterparty_account] ?? null, 'Cliente reconocido por su cuenta'))) {
+            return $r;
         }
 
         $tokens = self::tokens($movement->counterparty_name);
@@ -151,8 +178,8 @@ class PaymentMatcher
             return [null, null, []];
         }
         $key = implode(' ', $tokens);
-        if ($id = $this->identifiers['name:' . $key] ?? null) {
-            return [$id, 'Cliente reconocido por nombre (ya confirmado antes)', []];
+        if ($r = $known($this->identifiers['name:' . $key] ?? null, 'Cliente reconocido por nombre (ya confirmado antes)')) {
+            return $r;
         }
 
         // 1) Nombre completo: iguales, o todas las palabras del cliente presentes.
@@ -163,7 +190,7 @@ class PaymentMatcher
             return count($name['tokens']) >= 2 && ! array_diff($name['tokens'], $tokens) ? count($name['tokens']) : 0;
         });
         if (count($full) === 1) {
-            return [$full[0], 'Cliente reconocido por nombre', []];
+            return $known([$full[0], $this->bestProfile[$full[0]] ?? null], 'Cliente reconocido por nombre');
         }
         if (count($full) > 1) {
             return [null, 'El nombre coincide con varios clientes', $full];
@@ -177,7 +204,7 @@ class PaymentMatcher
             fn (array $name) => count(array_intersect(self::distinctive($name['tokens']), $distinctive)),
         ) : [];
         if (count($partial) === 1) {
-            return [$partial[0], 'Nombre parecido — verifica', []];
+            return $known([$partial[0], $this->bestProfile[$partial[0]] ?? null], 'Nombre parecido — verifica');
         }
 
         return [null, $partial ? 'El nombre se parece a varios clientes' : null, $partial];
@@ -188,11 +215,16 @@ class PaymentMatcher
     {
         $best = [];
         $bestScore = 0;
+        $this->bestProfile = [];
         foreach ($this->clientNames as $clientId => $names) {
-            $value = max(array_map($score, $names));
+            $scores = array_map($score, $names);
+            $value = max($scores);
             if ($value <= 0) {
                 continue;
             }
+            // Si dos razones sociales del mismo cliente empatan igual, no se adivina cuál.
+            $tied = array_unique(array_map(fn ($i) => $names[$i]['profile'], array_keys($scores, $value, true)));
+            $this->bestProfile[$clientId] = count($tied) === 1 ? reset($tied) : null;
             if ($value > $bestScore) {
                 [$best, $bestScore] = [[$clientId], $value];
             } elseif ($value === $bestScore) {
@@ -207,7 +239,7 @@ class PaymentMatcher
      * @param  int[]|null  $clientIds  null: cualquier cliente.
      * @return array{0:?ClientPayment,1:?string}
      */
-    private function pickPayment(BankMovement $movement, ?array $clientIds): array
+    private function pickPayment(BankMovement $movement, ?array $clientIds, ?int $profileId = null): array
     {
         $cents = (int) round((float) $movement->amount * 100);
         $date = Carbon::parse($movement->date);
@@ -217,6 +249,9 @@ class PaymentMatcher
         $matches = $this->openPayments
             ->filter(fn (ClientPayment $p) => ! isset($used[$p->id]))
             ->filter(fn (ClientPayment $p) => $clientIds === null || in_array($p->client_id, $clientIds, true))
+            // Si se sabe cuál de sus empresas pagó, solo sus pagos (o los que no
+            // tienen razón social): el depósito de una no liquida el de otra.
+            ->filter(fn (ClientPayment $p) => $profileId === null || $p->billing_profile_id === null || $p->billing_profile_id === $profileId)
             ->map(fn (ClientPayment $p) => [$p, self::amountMatch($p, $cents, $regime)])
             ->filter(fn ($pair) => $pair[1] !== null);
 
@@ -277,6 +312,13 @@ class PaymentMatcher
         }
 
         return null;
+    }
+
+    private function profileName(int $id): string
+    {
+        static $names = [];
+
+        return $names[$id] ??= (string) ClientBillingProfile::whereKey($id)->value('name');
     }
 
     /** Palabras que sí distinguen: largas y que no son de giro. @return string[] */

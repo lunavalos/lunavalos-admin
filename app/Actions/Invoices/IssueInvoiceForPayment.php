@@ -63,21 +63,27 @@ class IssueInvoiceForPayment
         }
 
         $client = $payment->client;
-        if (! $client || ! $client->rfc || ! $client->tax_zip_code || ! $client->tax_regime) {
+        // A quién se factura: la razón social del pago si el cliente tiene
+        // varias, si no, los datos fiscales del cliente.
+        $receiver = self::receiverFor($payment);
+        if ($payment->billing_profile_id && ! $payment->billingProfile?->is_active) {
+            throw new \DomainException('La razón social de este pago está desactivada.');
+        }
+        if (! $client || ! $receiver['rfc'] || ! $receiver['tax_zip_code'] || ! $receiver['tax_regime']) {
             throw new \DomainException('El cliente no tiene datos fiscales completos (RFC, código postal, régimen).');
         }
 
         $issuer ??= $client->fiscalEntity;
         $this->ensureIssuerReady($issuer, $client);
 
-        $result = DB::transaction(function () use ($payment, $client, $issuer, $actor, $cfdiCurrency, $paymentMethod) {
+        $result = DB::transaction(function () use ($payment, $client, $receiver, $issuer, $actor, $cfdiCurrency, $paymentMethod) {
             // Bloquear al emisor serializa los timbrados de ese RFC: dos a la
             // vez no pueden tomar el mismo folio.
             FiscalEntity::whereKey($issuer->id)->lockForUpdate()->first();
             $folio = $this->nextFolio($issuer);
 
-            $taxes = CfdiTaxes::compute((int) round((float) $payment->amount * 100), $issuer->tax_regime, CfdiTaxes::isMoralRfc($client->rfc));
-            $payload = $this->buildPayload($payment, $client, $issuer, $taxes, $folio, $cfdiCurrency, $paymentMethod);
+            $taxes = CfdiTaxes::compute((int) round((float) $payment->amount * 100), $issuer->tax_regime, CfdiTaxes::isMoralRfc($receiver['rfc']));
+            $payload = $this->buildPayload($payment, $receiver, $issuer, $taxes, $folio, $cfdiCurrency, $paymentMethod);
 
             $base = [
                 'client_id'         => $client->id,
@@ -157,7 +163,26 @@ class IssueInvoiceForPayment
         return ((int) $last) + 1;
     }
 
-    protected function buildPayload(ClientPayment $payment, Client $client, FiscalEntity $issuer, array $taxes, int $folio, string $currency, string $paymentMethod = 'PUE'): array
+    /**
+     * Los datos fiscales del receptor del CFDI.
+     *
+     * @return array{rfc:?string, name:?string, cfdi_use:?string, tax_regime:?string, tax_zip_code:?string}
+     */
+    public static function receiverFor(ClientPayment $payment): array
+    {
+        $profile = $payment->billingProfile;
+        $client = $payment->client;
+
+        return $profile ? [
+            'rfc' => $profile->rfc, 'name' => $profile->legal_name, 'cfdi_use' => $profile->cfdi_use,
+            'tax_regime' => $profile->tax_regime, 'tax_zip_code' => $profile->tax_zip_code,
+        ] : [
+            'rfc' => $client?->rfc, 'name' => $client?->legal_name ?: $client?->business_name, 'cfdi_use' => $client?->cfdi_use,
+            'tax_regime' => $client?->tax_regime, 'tax_zip_code' => $client?->tax_zip_code,
+        ];
+    }
+
+    protected function buildPayload(ClientPayment $payment, array $receiver, FiscalEntity $issuer, array $taxes, int $folio, string $currency, string $paymentMethod = 'PUE'): array
     {
         $defaults = config('facturama.defaults');
         $pesos = fn (int $cents) => round($cents / 100, 2);
@@ -193,11 +218,11 @@ class IssueInvoiceForPayment
             ],
 
             'Receiver' => [
-                'Rfc'          => strtoupper(trim($client->rfc)),
-                'Name'         => CfdiTaxes::fiscalName($client->legal_name ?: $client->business_name, $client->rfc),
-                'CfdiUse'      => $client->cfdi_use ?: 'G03',
-                'FiscalRegime' => (string) $client->tax_regime,
-                'TaxZipCode'   => $client->tax_zip_code,
+                'Rfc'          => strtoupper(trim($receiver['rfc'])),
+                'Name'         => CfdiTaxes::fiscalName($receiver['name'], $receiver['rfc']),
+                'CfdiUse'      => $receiver['cfdi_use'] ?: 'G03',
+                'FiscalRegime' => (string) $receiver['tax_regime'],
+                'TaxZipCode'   => $receiver['tax_zip_code'],
             ],
 
             'Items' => [[

@@ -101,7 +101,8 @@ class Reconciler
                 'reconciled_at'         => now(),
             ]);
 
-            $this->learn($movement, $clientId);
+            $profiles = $movement->payments()->pluck('billing_profile_id')->unique();
+            $this->learn($movement, $clientId, $profiles->count() === 1 ? $profiles->first() : null);
         });
     }
 
@@ -167,7 +168,7 @@ class Reconciler
     }
 
     /** La CLABE, el RFC y el nombre con que pagó quedan ligados al cliente. */
-    private function learn(BankMovement $movement, int $clientId): void
+    private function learn(BankMovement $movement, int $clientId, ?int $profileId = null): void
     {
         $keys = array_filter([
             'account' => $movement->counterparty_account,
@@ -175,7 +176,7 @@ class Reconciler
             'name'    => implode(' ', PaymentMatcher::tokens($movement->counterparty_name)) ?: null,
         ]);
         foreach ($keys as $kind => $value) {
-            ClientBankIdentifier::updateOrCreate(['kind' => $kind, 'value' => $value], ['client_id' => $clientId]);
+            ClientBankIdentifier::updateOrCreate(['kind' => $kind, 'value' => $value], ['client_id' => $clientId, 'billing_profile_id' => $profileId]);
         }
     }
 }

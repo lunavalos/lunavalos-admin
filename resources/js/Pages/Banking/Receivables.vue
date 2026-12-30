@@ -101,6 +101,9 @@ const open = ref({});
                                     <td class="px-4 py-2">
                                         <span class="font-medium text-gray-800">{{ c.client }}</span>
                                         <span v-if="c.max_days > 0" class="ml-2 text-xs text-rose-600">{{ c.max_days }} días</span>
+                                        <span v-if="c.by_billing.length" class="block text-xs text-gray-500">
+                                            <span v-for="b in c.by_billing" :key="b.name" class="mr-3" :class="b.overdue ? 'text-rose-600' : ''">{{ b.name }}: {{ fmt(b.total) }}</span>
+                                        </span>
                                     </td>
                                     <td v-for="b in buckets" :key="b.key" class="px-3 py-2 text-right" :class="c.buckets[b.key] ? b.cls : 'text-gray-300'">
                                         {{ c.buckets[b.key] ? fmt(c.buckets[b.key]) : '—' }}
@@ -113,7 +116,7 @@ const open = ref({});
                                             <tr v-for="(i, k) in c.items" :key="k" class="border-t border-gray-200">
                                                 <td class="py-1">{{ i.due_date || 'sin fecha' }}</td>
                                                 <td>{{ i.concept }}</td>
-                                                <td class="text-gray-500">{{ i.reference }}<span v-if="i.entity"> · {{ i.entity }}</span></td>
+                                                <td class="text-gray-500"><strong v-if="i.billing" class="text-gray-700">{{ i.billing }} · </strong>{{ i.reference }}<span v-if="i.entity"> · {{ i.entity }}</span></td>
                                                 <td class="text-amber-700">{{ i.note }}</td>
                                                 <td class="text-right">{{ fmt(i.amount) }}</td>
                                                 <td class="text-right pl-3">

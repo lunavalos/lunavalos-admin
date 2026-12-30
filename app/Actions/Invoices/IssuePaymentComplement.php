@@ -162,13 +162,14 @@ class IssuePaymentComplement
                 'Name'         => CfdiTaxes::fiscalName($issuer->legal_name, $issuer->rfc),
                 'FiscalRegime' => $issuer->tax_regime,
             ],
-            'Receiver' => [
+            // El mismo receptor que la factura (puede ser una de las razones
+            // sociales del cliente), con el uso que exige el SAT para un pago.
+            'Receiver' => array_merge($invoice->request_snapshot['Receiver'] ?? [
                 'Rfc'          => strtoupper(trim($client->rfc)),
                 'Name'         => CfdiTaxes::fiscalName($client->legal_name ?: $client->business_name, $client->rfc),
-                'CfdiUse'      => 'CP01',   // el que exige el SAT para un pago
                 'FiscalRegime' => (string) $client->tax_regime,
                 'TaxZipCode'   => $client->tax_zip_code,
-            ],
+            ], ['CfdiUse' => 'CP01']),
             // El concepto fijo que exige el Anexo 20 para un comprobante de pago.
             'Items' => [[
                 'ProductCode' => '84111506',

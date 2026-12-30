@@ -47,7 +47,7 @@ class ReceivablesController extends Controller implements HasMiddleware
         $invoices = Invoice::query()
             ->where('status', 'issued')
             ->whereHas('payment', fn ($q) => $q->where('status', 'facturado'))
-            ->with(['payment:id,client_id,concept,due_date,status,contract_id', 'client:id,business_name', 'fiscalEntity:id,name', 'contract:id,contract_number'])
+            ->with(['payment:id,client_id,billing_profile_id,concept,due_date,status,contract_id', 'payment.billingProfile:id,name', 'client:id,business_name', 'fiscalEntity:id,name', 'contract:id,contract_number'])
             ->when($entityId, fn ($q) => $q->where('fiscal_entity_id', $entityId))
             ->get();
         $invoicedPaymentIds = Invoice::where('status', 'issued')->pluck('client_payment_id')->filter()->all();
@@ -63,6 +63,7 @@ class ReceivablesController extends Controller implements HasMiddleware
                 'client_id'   => $inv->client_id,
                 'client'      => $inv->client?->business_name,
                 'entity'      => $inv->fiscalEntity?->name,
+                'billing'     => $inv->payment?->billingProfile?->name,
                 'concept'     => $inv->payment?->concept,
                 'reference'   => trim(($inv->series ?? '') . ($inv->folio ?? '')) . ' · ' . $inv->payment_method,
                 'contract_id' => $inv->contract_id,
@@ -77,7 +78,7 @@ class ReceivablesController extends Controller implements HasMiddleware
         $payments = ClientPayment::query()
             ->where('status', 'programado')
             ->whereNotIn('id', $invoicedPaymentIds)
-            ->with(['client:id,business_name,rfc,fiscal_entity_id', 'client.fiscalEntity:id,name,tax_regime', 'contract:id,contract_number'])
+            ->with(['client:id,business_name,rfc,fiscal_entity_id', 'client.fiscalEntity:id,name,tax_regime', 'contract:id,contract_number', 'billingProfile:id,name,rfc'])
             ->when($entityId, fn ($q) => $q->whereHas('client', fn ($c) => $c->where('fiscal_entity_id', $entityId)))
             ->get();
 
@@ -85,7 +86,8 @@ class ReceivablesController extends Controller implements HasMiddleware
             $entity = $p->client?->fiscalEntity;
             $sub = (int) round($p->amount_in_base * 100);
             $expected = $entity
-                ? CfdiTaxes::compute($sub, $entity->tax_regime, CfdiTaxes::isMoralRfc($p->client->rfc))['total'] / 100
+                // Retiene según quién paga: la razón social del pago o el cliente.
+                ? CfdiTaxes::compute($sub, $entity->tax_regime, CfdiTaxes::isMoralRfc($p->billingProfile?->rfc ?? $p->client->rfc))['total'] / 100
                 : $sub / 100;
 
             if ($p->due_date && $p->due_date->gt($today->copy()->addDays(self::WINDOW_DAYS))) {
@@ -97,6 +99,7 @@ class ReceivablesController extends Controller implements HasMiddleware
                 'client_id'   => $p->client_id,
                 'client'      => $p->client?->business_name ?? 'Sin cliente',
                 'entity'      => $entity?->name,
+                'billing'     => $p->billingProfile?->name,
                 'concept'     => $p->concept,
                 'reference'   => 'sin factura',
                 'contract_id' => $p->contract_id,
@@ -123,6 +126,10 @@ class ReceivablesController extends Controller implements HasMiddleware
                 'max_days'  => max(0, (int) $rows->max('days')),
                 'buckets'   => array_map(fn ($v) => round($v, 2), $buckets),
                 'items'     => $rows->sortBy('due_date')->values(),
+                // Cuánto debe cada una de sus razones sociales, cuando tiene varias.
+                'by_billing' => $rows->whereNotNull('billing')->groupBy('billing')
+                    ->map(fn ($r, $name) => ['name' => $name, 'total' => round($r->sum('amount'), 2), 'overdue' => round($r->where('days', '>', 0)->sum('amount'), 2)])
+                    ->values(),
             ];
         })->sortByDesc('overdue')->values();
 
