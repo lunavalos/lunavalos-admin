@@ -134,4 +134,78 @@ class BillingProfilesTest extends TestCase
                 ->where('clients.0.by_billing', fn ($rows) => collect($rows)->firstWhere('name', 'Almacenes Uno')['total'] == 8032.5 * 3
                     && collect($rows)->firstWhere('name', 'Constructora Cuatro')['overdue'] == 2295.0 * 2));
     }
+
+    private function profile(string $name): \App\Models\ClientBillingProfile
+    {
+        return \App\Models\ClientBillingProfile::withTrashed()->where('name', $name)->sole();
+    }
+
+    public function test_deleting_a_company_can_move_its_pending_payments_into_another_one(): void
+    {
+        $this->split();
+        $cuatro = $this->profile('Constructora Cuatro');
+        $uno = $this->profile('Almacenes Uno');
+
+        $this->actingAs($this->admin)->delete(route('billing-profiles.destroy', $cuatro), ['mode' => 'move', 'target_profile_id' => $uno->id])
+            ->assertSessionHasNoErrors();
+
+        $this->assertSoftDeleted($cuatro);
+        // Sus 2,000 se sumaron al pago del mismo mes de Almacenes Uno.
+        $this->assertEquals(9000, (float) ClientPayment::where('billing_profile_id', $uno->id)->where('due_date', 'like', '2026-08-15%')->sole()->amount);
+        $this->assertSame(0, ClientPayment::where('billing_profile_id', $cuatro->id)->count());
+        $this->assertEquals(69000, ClientPayment::sum('amount'));
+    }
+
+    public function test_deleting_a_company_can_drop_its_pending_payments_but_keeps_what_was_invoiced(): void
+    {
+        Http::fake([
+            '*/api-lite/3/cfdis' => Http::response(['Id' => 'f1', 'Folio' => '1', 'Complement' => ['TaxStamp' => ['Uuid' => 'u1']]]),
+            '*/cfdi/*/issuedLite/*' => Http::response(['Content' => base64_encode('x')]),
+        ]);
+        $this->split();
+        $cuatro = $this->profile('Constructora Cuatro');
+        $invoiced = ClientPayment::where('concept', 'Mensualidad 1 — Constructora Cuatro')->sole();
+        $this->actingAs($this->admin)->post(route('invoices.issueForPayment', $invoiced))->assertSessionHasNoErrors();
+
+        $this->actingAs($this->admin)->delete(route('billing-profiles.destroy', $cuatro), ['mode' => 'delete'])->assertSessionHasNoErrors();
+
+        // Las dos mensualidades pendientes se quitaron; la facturada se queda, con su empresa.
+        $this->assertSame(1, ClientPayment::where('billing_profile_id', $cuatro->id)->count());
+        $this->assertSame('Constructora Cuatro', $invoiced->fresh()->billingProfile->name);
+        $this->assertEquals(69000 - 4000, ClientPayment::sum('amount'));
+    }
+
+    public function test_re_adding_a_deleted_rfc_restores_it(): void
+    {
+        $cuatro = $this->profile('Constructora Cuatro');
+        $this->actingAs($this->admin)->delete(route('billing-profiles.destroy', $cuatro), ['mode' => 'delete']);
+
+        $this->actingAs($this->admin)->post(route('billing-profiles.store', $this->client), [
+            'name' => 'Constructora 4', 'legal_name' => 'CONSTRUCTORA CUATRO', 'rfc' => 'CCU971126LL9', 'tax_regime' => '601',
+            'cfdi_use' => 'G03', 'tax_zip_code' => '25280', 'share_amount' => 2500, 'is_active' => true,
+        ])->assertSessionHasNoErrors();
+
+        $restored = $cuatro->fresh();
+        $this->assertFalse($restored->trashed());
+        $this->assertSame('Constructora 4', $restored->name);
+    }
+
+    public function test_deactivated_company_is_left_out_and_resplit_applies_new_shares(): void
+    {
+        $this->split();
+        $tres = $this->profile('Servicios Tres');
+        $this->actingAs($this->admin)->post(route('billing-profiles.toggle', $tres))->assertSessionHasNoErrors();
+        $this->assertFalse($tres->fresh()->is_active);
+
+        // Uno sube su parte; se recalcula el reparto de lo pendiente.
+        $uno = $this->profile('Almacenes Uno');
+        $this->actingAs($this->admin)->put(route('billing-profiles.update', $uno), array_merge($uno->only(['name', 'legal_name', 'rfc', 'tax_regime', 'cfdi_use', 'tax_zip_code']), ['share_amount' => 14000, 'is_active' => true]))
+            ->assertSessionHasNoErrors();
+        $this->actingAs($this->admin)->post(route('billing-profiles.resplit', $this->client))->assertSessionHasNoErrors();
+
+        $august = ClientPayment::where('due_date', 'like', '2026-08-15%')->with('billingProfile')->get()
+            ->mapWithKeys(fn ($p) => [$p->billingProfile->name => (float) $p->amount]);
+        $this->assertEquals(['Almacenes Uno' => 14000, 'Almacenes Dos' => 7000, 'Constructora Cuatro' => 2000], $august->all());
+        $this->assertEquals(69000, ClientPayment::sum('amount'));
+    }
 }

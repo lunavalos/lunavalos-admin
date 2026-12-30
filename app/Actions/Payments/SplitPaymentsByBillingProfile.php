@@ -92,6 +92,24 @@ class SplitPaymentsByBillingProfile
         });
     }
 
+    /**
+     * Vuelve a repartir los pagos pendientes con las partes actuales: junta
+     * lo repartido y lo reparte otra vez. Con menos de dos razones sociales
+     * activas solo junta.
+     *
+     * @return array{merged:int, split:int}
+     */
+    public function resplit(Contract $contract): array
+    {
+        $merged = $this->merge($contract);
+        $active = ClientBillingProfile::where('client_id', $contract->client_id)->where('is_active', true)->where('share_amount', '>', 0)->count();
+        if ($active < 2 || $this->splittable($contract)->isEmpty()) {
+            return ['merged' => $merged, 'split' => 0];
+        }
+
+        return ['merged' => $merged, 'split' => $this->split($contract)['split']];
+    }
+
     /** @return Collection<int, ClientPayment> */
     public function splittable(Contract $contract): Collection
     {

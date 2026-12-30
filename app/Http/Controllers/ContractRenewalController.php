@@ -152,7 +152,7 @@ class ContractRenewalController extends Controller implements HasMiddleware
         $contract->load('client');
         $client = $contract->client;
 
-        if (! $client?->email) {
+        if (! $client || ! \App\Models\ClientContact::receiptRecipientsFor($client)) {
             return back()->with('error', 'Este contrato no tiene correo de cliente configurado.');
         }
 
@@ -164,7 +164,8 @@ class ContractRenewalController extends Controller implements HasMiddleware
         $pdfContent  = \Barryvdh\DomPDF\Facade\Pdf::loadView('pdf.receipt', $receiptData)->output();
 
         try {
-            \Illuminate\Support\Facades\Mail::to($client->email)
+            // Al correo del cliente y a sus contactos que reciben recibos.
+            \Illuminate\Support\Facades\Mail::to(\App\Models\ClientContact::receiptRecipientsFor($client))
                 ->cc('ventas@lunavalos.com')
                 ->send(new \App\Mail\RenewalReceiptMail(
                     $client,
@@ -180,7 +181,7 @@ class ContractRenewalController extends Controller implements HasMiddleware
                 'renewal_last_notified_at' => now(),
             ]);
 
-            return back()->with('message', "¡Correo enviado a {$client->email} con éxito!");
+            return back()->with('message', '¡Correo enviado a ' . implode(', ', \App\Models\ClientContact::receiptRecipientsFor($client)) . ' con éxito!');
         } catch (\Exception $e) {
             return back()->with('error', 'Error al enviar el correo: ' . $e->getMessage());
         }

@@ -44,7 +44,7 @@
 
     <p>Esperamos que te encuentres muy bien.</p>
 
-    <p>Te escribimos de parte de la administración de <strong>LunAvalos</strong> para notificarte que el periodo de renovación de tu {{ $billingType === 'monthly' ? 'servicio mensual' : 'servicio anual' }} de <strong>{{ $serviceName }}</strong> está próximo a cumplirse.</p>
+    <p>Te escribimos de parte de la administración de <strong>LunAvalos</strong> para notificarte que el periodo de renovación de tu {{ \App\Support\Billing\ReceiptText::isMonthly($billingType) ? 'servicio mensual' : 'servicio' }} de <strong>{{ $serviceName }}</strong> está próximo a cumplirse.</p>
 
     <div style="background-color: #f7f9fd; border-left: 4px solid #264ab3; padding: 15px; margin: 20px 0;">
         <p style="margin: 0; font-size: 16px;">

@@ -196,9 +196,16 @@ class PaymentController extends Controller implements HasMiddleware
             'paymentMethods' => ClientPayment::METHODS,
             'types'          => ClientPayment::TYPES,
             // Razones sociales del cliente (si factura con varias empresas).
-            'billingProfiles' => $contract->client
-                ? $contract->client->billingProfiles()->orderBy('id')->get()
-                : [],
+            'billingProfiles' => \App\Http\Controllers\BillingProfileController::forClient($contract->client),
+            // Libreta de correos del cliente y lo que ya se envió.
+            'addressBook'     => \App\Http\Controllers\BillingMailController::addressBook($contract->client),
+            'contacts'        => $contract->client ? $contract->client->contacts()->orderBy('id')->get() : [],
+            'deliveries'      => [
+                'invoice'    => \App\Http\Controllers\BillingMailController::deliveriesFor('invoice', $invoices->pluck('id')),
+                'complement' => \App\Http\Controllers\BillingMailController::deliveriesFor('complement', $invoices->pluck('complements')->flatten(1)->pluck('id')),
+                'receipt'    => \App\Http\Controllers\BillingMailController::deliveriesFor('receipt', $payments->pluck('id')),
+            ],
+            'receiptDefaults' => $payments->mapWithKeys(fn ($p) => [$p->id => \App\Support\Billing\ReceiptText::forPayment($p)]),
             'splittable'      => app(\App\Actions\Payments\SplitPaymentsByBillingProfile::class)->splittable($contract)->count(),
             'satRegimes'      => config('sat.tax_regimes'),
             'cfdiUses'        => config('sat.cfdi_uses'),
@@ -294,36 +301,17 @@ class PaymentController extends Controller implements HasMiddleware
      * Funciona en cualquier moneda (incluye USD) y para pagos programados
      * (aún no cobrados) — sirve como "factura proforma" o solicitud de cobro.
      */
-    public function receipt(ClientPayment $payment)
+    public function receipt(Request $request, ClientPayment $payment)
     {
-        $payment->loadMissing('client', 'contract');
-
-        if (! class_exists(\Barryvdh\DomPDF\Facade\Pdf::class)) {
-            abort(500, 'DomPDF no está instalado.');
-        }
-
-        $client = $payment->client;
-        if (! $client) {
+        if (! $payment->client) {
             abort(404, 'Pago sin cliente asociado.');
         }
 
-        $client->next_renewal_date = $payment->due_date ?? $payment->paid_at ?? now()->toDateString();
-
-        $receiptData = [
-            'client'              => $client,
-            'service_name'        => $payment->concept ?: ('Pago contrato ' . ($payment->contract?->contract_number ?? '')),
-            'amount'              => (float) $payment->amount,
-            'billing_type'        => $payment->type,
-            'service_description' => $payment->reference ? 'Referencia: ' . $payment->reference : null,
-            'currency'            => strtoupper($payment->currency ?: ($client->currency ?? config('currencies.default', 'MXN'))),
-        ];
-
-        $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('pdf.receipt', $receiptData)
-            ->setPaper('letter', 'portrait');
-
-        $filename = 'solicitud-pago-' . str_replace(' ', '-', strtolower($client->business_name ?? 'cliente'))
-                  . '-' . $payment->id . '.pdf';
-
-        return $pdf->stream($filename);
+        // Vista previa con el título y la descripción que se estén escribiendo.
+        return \App\Support\Billing\PaymentReceiptPdf::render(
+            $payment,
+            $request->query('title'),
+            $request->has('description') ? (string) $request->query('description') : null,
+        )->stream(\App\Support\Billing\PaymentReceiptPdf::filename($payment));
     }
 }

@@ -57,7 +57,8 @@ class ClientPayment extends Model
     /** La razón social del cliente que factura y paga este pago (si tiene varias). */
     public function billingProfile(): BelongsTo
     {
-        return $this->belongsTo(ClientBillingProfile::class, 'billing_profile_id');
+        // Con las eliminadas: lo facturado o cobrado sigue diciendo a qué empresa fue.
+        return $this->belongsTo(ClientBillingProfile::class, 'billing_profile_id')->withTrashed();
     }
 
     public function contract(): BelongsTo

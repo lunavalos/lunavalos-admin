@@ -189,7 +189,7 @@
                     @endif
                 </td>
                 <td class="header-title" style="width: 50%;">
-                    RECIBO DE PAGO
+                    {{ $doc_title ?? 'RECIBO DE PAGO' }}
                 </td>
             </tr>
         </table>
@@ -255,14 +255,28 @@
                                 Fecha de cobro / renovación: {{ \Carbon\Carbon::parse($service['next_renewal_date'])->format('d / m / Y') }}
                             </div>
                         </td>
-                        <td>{{ ucfirst($service['billing_type'] ?? 'único') }}</td>
+                        <td>{{ \App\Support\Billing\ReceiptText::typeLabel($service['billing_type'] ?? null) }}</td>
                         <td class="amount-col">
                             @money($service['renewal_amount'], $service['currency'] ?? $receiptCurrency)
                         </td>
                     </tr>
                 @endforeach
             @else
-                @if($billing_type === 'monthly')
+                @if(!empty($concept_title))
+                    {{-- Lo que escribió quien envía el recibo. --}}
+                    <tr>
+                        <td>
+                            <div class="concept-title">{{ $concept_title }}</div>
+                            @if(!empty($concept_description))
+                                <div class="concept-desc">{!! nl2br(e($concept_description)) !!}</div>
+                            @endif
+                        </td>
+                        <td>{{ \App\Support\Billing\ReceiptText::typeLabel($billing_type) }}</td>
+                        <td class="amount-col">
+                            @money($amount, $receiptCurrency)
+                        </td>
+                    </tr>
+                @elseif(\App\Support\Billing\ReceiptText::isMonthly($billing_type))
                     <tr>
                         <td>
                             <div class="concept-title">Cuota de Servicio Mensual</div>
@@ -274,12 +288,12 @@
                                 Correspondiente al mes de: {{ $receiptDate->translatedFormat('F Y') }}
                             </div>
                         </td>
-                        <td>{{ ucfirst($billing_type) }}</td>
+                        <td>{{ \App\Support\Billing\ReceiptText::typeLabel($billing_type) }}</td>
                         <td class="amount-col">
                             @money($amount, $receiptCurrency)
                         </td>
                     </tr>
-                @else
+                @elseif(in_array($billing_type, ['annual', 'anual', 'renewable'], true))
                     <tr>
                         <td>
                             <div class="concept-title">Renovación de Cuenta / Servicios Anuales</div>
@@ -291,7 +305,24 @@
                                 Periodo de renovación a partir del: {{ $receiptDate->format('d M Y') }}
                             </div>
                         </td>
-                        <td>{{ ucfirst($billing_type) }}</td>
+                        <td>{{ \App\Support\Billing\ReceiptText::typeLabel($billing_type) }}</td>
+                        <td class="amount-col">
+                            @money($amount, $receiptCurrency)
+                        </td>
+                    </tr>
+                @else
+                    {{-- Anticipo, pago único, ajuste…: su propio título, no "renovación anual". --}}
+                    <tr>
+                        <td>
+                            <div class="concept-title">{{ \App\Support\Billing\ReceiptText::defaultTitle($billing_type) }}</div>
+                            <div class="concept-desc">
+                                <strong>{{ $service_name }}</strong><br>
+                                @if(!empty($service_description))
+                                    {{ $service_description }}<br>
+                                @endif
+                            </div>
+                        </td>
+                        <td>{{ \App\Support\Billing\ReceiptText::typeLabel($billing_type) }}</td>
                         <td class="amount-col">
                             @money($amount, $receiptCurrency)
                         </td>

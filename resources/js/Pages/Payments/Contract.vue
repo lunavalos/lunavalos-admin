@@ -4,6 +4,9 @@ import { ref, computed } from 'vue';
 import { Head, Link, router, useForm } from '@inertiajs/vue3';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
 import Modal from '@/Components/Modal.vue';
+import BillingProfilesManager from '@/Components/BillingProfilesManager.vue';
+import ClientContactsManager from '@/Components/ClientContactsManager.vue';
+import SendDocumentModal from '@/Components/SendDocumentModal.vue';
 
 const props = defineProps({
     contract:       { type: Object, required: true },
@@ -14,6 +17,10 @@ const props = defineProps({
     types:          { type: Array,  default: () => [] },
     issuers:        { type: Array,  default: () => [] },
     billingProfiles: { type: Array, default: () => [] },
+    addressBook:    { type: Array,  default: () => [] },
+    contacts:       { type: Array,  default: () => [] },
+    deliveries:     { type: Object, default: () => ({ invoice: {}, complement: {}, receipt: {} }) },
+    receiptDefaults: { type: Object, default: () => ({}) },
     splittable:     { type: Number, default: 0 },
     satRegimes:     { type: Object, default: () => ({}) },
     cfdiUses:       { type: Object, default: () => ({}) },
@@ -193,37 +200,47 @@ const cancelComplement = (c) => {
     router.post(route('complements.cancel', c.id), {}, { preserveScroll: true });
 };
 
-// ----- Razones sociales de facturación -----
-const activeProfiles = computed(() => props.billingProfiles.filter(b => b.is_active));
-const sharesTotal = computed(() => activeProfiles.value.reduce((s, b) => s + Number(b.share_amount || 0), 0));
-const profileModal = ref(false);
-const editingProfile = ref(null);
-const profileForm = useForm({ name: '', legal_name: '', rfc: '', tax_regime: '601', cfdi_use: 'G03', tax_zip_code: '', email: '', share_amount: '', is_active: true });
-const openProfile = (b = null) => {
-    editingProfile.value = b;
-    profileForm.reset();
-    profileForm.clearErrors();
-    if (b) Object.keys(profileForm.data()).forEach(k => { profileForm[k] = b[k] ?? ''; });
-    profileModal.value = true;
+// ----- Enviar por correo (factura, complemento, recibo) -----
+const sending = ref(null);
+const greetName = (p) => p?.billing_profile?.name || props.contract.client?.contact_name || props.contract.client?.business_name || '';
+const paymentOf = (id) => props.payments.find(x => x.id === id);
+const sendInvoice = (inv) => {
+    const p = paymentOf(inv.client_payment_id);
+    const folio = `${inv.series || ''}${inv.folio || ''}`;
+    sending.value = {
+        heading: `Enviar factura ${folio}`,
+        action: route('invoices.send', inv.id), kind: 'invoices', withXml: true,
+        profileId: p?.billing_profile_id ?? null,
+        subject: `Factura ${folio} — ${p?.concept || props.contract.contract_number}`,
+        message: `Hola ${greetName(p)},\n\nTe compartimos la factura ${folio} por ${fmtMoney(inv.total)}${p?.concept ? ' correspondiente a ' + p.concept : ''}.\nAdjuntamos el PDF y el XML.\n\nQuedamos atentos a cualquier duda.\n\nSaludos,\nLunAvalos`,
+        history: props.deliveries.invoice?.[inv.id] ?? [],
+    };
 };
-const saveProfile = () => {
-    const opts = { preserveScroll: true, onSuccess: () => { profileModal.value = false; } };
-    editingProfile.value
-        ? profileForm.put(route('billing-profiles.update', editingProfile.value.id), opts)
-        : profileForm.post(route('billing-profiles.store', props.contract.client.id), opts);
+const sendComplement = (inv, c) => {
+    const p = paymentOf(inv.client_payment_id);
+    sending.value = {
+        heading: `Enviar complemento de pago ${c.series}${c.folio}`,
+        action: route('complements.send', c.id), kind: 'invoices', withXml: true,
+        profileId: p?.billing_profile_id ?? null,
+        subject: `Complemento de pago ${c.series}${c.folio} — factura ${inv.series || ''}${inv.folio || ''}`,
+        message: `Hola ${greetName(p)},\n\nGracias por tu pago de ${fmtMoney(c.amount)} del ${c.payment_date}. Te compartimos el complemento de pago de la factura ${inv.series || ''}${inv.folio || ''}.\n\nSaludos,\nLunAvalos`,
+        history: props.deliveries.complement?.[c.id] ?? [],
+    };
 };
-const removeProfile = (b) => {
-    if (!confirm(`¿Quitar la razón social ${b.name}? Si ya tiene pagos, solo se desactiva.`)) return;
-    router.delete(route('billing-profiles.destroy', b.id), { preserveScroll: true });
-};
-const splitPayments = () => {
-    const parts = activeProfiles.value.map(b => `${b.name} ${fmtMoney(b.share_amount)}`).join(' + ');
-    if (!confirm(`¿Repartir ${props.splittable} pagos programados en ${activeProfiles.value.length} razones sociales?\n\n${parts}\n\nCada una tendrá su propio pago, su factura y su depósito.`)) return;
-    router.post(route('contracts.payments.split', props.contract.id), {}, { preserveScroll: true });
-};
-const mergePayments = () => {
-    if (!confirm('¿Volver a juntar en un solo pago lo repartido que sigue programado (sin factura ni depósito)?')) return;
-    router.post(route('contracts.payments.merge', props.contract.id), {}, { preserveScroll: true });
+const sendReceipt = (p) => {
+    const d = props.receiptDefaults[p.id] || {};
+    const isRequest = d.doc_title === 'SOLICITUD DE PAGO';
+    sending.value = {
+        heading: `Enviar ${isRequest ? 'solicitud de pago' : 'recibo'} — ${p.concept}`,
+        action: route('payments.send-receipt', p.id), kind: 'receipts', withXml: false,
+        profileId: p.billing_profile_id ?? null,
+        subject: `${isRequest ? 'Solicitud de pago' : 'Recibo de pago'} — ${p.concept}`,
+        message: isRequest
+            ? `Hola ${greetName(p)},\n\nTe compartimos la solicitud de pago de ${p.concept} por ${fmtMoney(p.amount, p.currency)} (más IVA)${p.due_date ? ', con vencimiento el ' + fmtDate(p.due_date) : ''}.\n\nSaludos,\nLunAvalos`
+            : `Hola ${greetName(p)},\n\nGracias por tu pago. Adjuntamos el recibo de ${p.concept}.\n\nSaludos,\nLunAvalos`,
+        receipt: { title: d.title, description: d.description, previewUrl: route('payments.receipt', p.id) },
+        history: props.deliveries.receipt?.[p.id] ?? [],
+    };
 };
 
 // Solicitud de pago / recibo (PDF en la moneda original del pago).
@@ -329,6 +346,8 @@ const paymentReceiptUrl = (p) => route('payments.receipt', p.id);
                                                     <a v-if="invoiceByPaymentId[p.id].xml_path"
                                                        :href="route('invoices.download', { invoice: invoiceByPaymentId[p.id].id, type: 'xml' })"
                                                        class="text-blue-600 hover:underline">XML</a>
+                                                    <button v-if="invoiceByPaymentId[p.id].status === 'issued'" @click="sendInvoice(invoiceByPaymentId[p.id])"
+                                                       class="text-[#264ab3] hover:underline">Enviar{{ deliveries.invoice?.[invoiceByPaymentId[p.id].id]?.length ? ' ✓' : '' }}</button>
                                                 </div>
                                                 <template v-if="invoiceByPaymentId[p.id].payment_method === 'PPD'">
                                                     <div class="mt-1 text-[11px]" :class="invoiceByPaymentId[p.id].balance > 0 ? 'text-amber-700' : 'text-emerald-700'">
@@ -338,6 +357,7 @@ const paymentReceiptUrl = (p) => route('payments.receipt', p.id);
                                                         REP {{ c.series }}{{ c.folio }} · {{ fmtMoney(c.amount) }}
                                                         <a v-if="c.pdf_path && c.status === 'issued'" :href="route('complements.download', { complement: c.id, type: 'pdf' })" class="text-rose-600 hover:underline">PDF</a>
                                                         <a v-if="c.xml_path && c.status === 'issued'" :href="route('complements.download', { complement: c.id, type: 'xml' })" class="text-blue-600 hover:underline">XML</a>
+                                                        <button v-if="c.status === 'issued'" @click="sendComplement(invoiceByPaymentId[p.id], c)" class="text-[#264ab3] hover:underline">enviar{{ deliveries.complement?.[c.id]?.length ? ' ✓' : '' }}</button>
                                                         <button v-if="c.status === 'issued'" @click="cancelComplement(c)" class="text-gray-400 hover:text-rose-600">cancelar</button>
                                                     </div>
                                                     <button v-if="invoiceByPaymentId[p.id].complement_proposal" @click="openComplement(invoiceByPaymentId[p.id])"
@@ -352,6 +372,8 @@ const paymentReceiptUrl = (p) => route('payments.receipt', p.id);
                                                 class="text-emerald-700 hover:underline text-xs font-semibold">Cobrar</button>
                                             <a :href="paymentReceiptUrl(p)" target="_blank"
                                                 class="text-amber-700 hover:underline text-xs font-semibold">Solicitud / Recibo</a>
+                                            <button v-if="p.status !== 'cancelado'" @click="sendReceipt(p)"
+                                                class="text-amber-700 hover:underline text-xs">Enviar{{ deliveries.receipt?.[p.id]?.length ? ' ✓' : '' }}</button>
                                             <button v-if="canInvoice(p) && !invoiceByPaymentId[p.id]"
                                                 @click="issueInvoice(p)"
                                                 class="text-purple-700 hover:underline text-xs font-semibold">Facturar</button>
@@ -392,37 +414,12 @@ const paymentReceiptUrl = (p) => route('payments.receipt', p.id);
 
                     <!-- Razones sociales que facturan -->
                     <div v-if="contract.client" class="bg-white rounded-lg shadow p-5">
-                        <div class="flex items-center justify-between mb-2">
-                            <h4 class="font-semibold text-gray-700 uppercase text-xs tracking-wide">Razones sociales que facturan</h4>
-                            <button @click="openProfile()" class="text-xs text-[#264ab3] hover:underline">+ Agregar</button>
-                        </div>
-                        <p v-if="!billingProfiles.length" class="text-xs text-gray-500">
-                            Si el cliente paga desde varias empresas (cada una con su factura), agrégalas aquí con su parte de la mensualidad.
-                        </p>
-                        <ul class="divide-y text-sm">
-                            <li v-for="b in billingProfiles" :key="b.id" class="py-1.5" :class="{ 'opacity-50': !b.is_active }">
-                                <div class="flex justify-between gap-2">
-                                    <span class="font-medium text-gray-800">{{ b.name }}</span>
-                                    <span class="text-gray-700">{{ b.share_amount ? fmtMoney(b.share_amount) : '—' }}</span>
-                                </div>
-                                <p class="text-xs text-gray-500">{{ b.rfc }} · CP {{ b.tax_zip_code }} · {{ b.tax_regime }} · {{ b.cfdi_use }}</p>
-                                <div class="text-xs space-x-2">
-                                    <button @click="openProfile(b)" class="text-gray-500 hover:underline">Editar</button>
-                                    <button @click="removeProfile(b)" class="text-gray-400 hover:text-rose-600">Quitar</button>
-                                </div>
-                            </li>
-                        </ul>
-                        <template v-if="activeProfiles.length >= 2">
-                            <p class="text-xs mt-2" :class="Math.abs(sharesTotal - contract.monthly_amount) < 0.01 ? 'text-emerald-700' : 'text-amber-700'">
-                                Suman {{ fmtMoney(sharesTotal) }} antes de IVA · mensualidad del contrato {{ fmtMoney(contract.monthly_amount) }}
-                                <span v-if="Math.abs(sharesTotal - contract.monthly_amount) >= 0.01">(se repartirá en proporción)</span>
-                            </p>
-                            <button v-if="splittable" @click="splitPayments" class="mt-2 w-full px-3 py-1.5 rounded bg-[#264ab3] text-white text-xs">
-                                Repartir {{ splittable }} pagos programados entre las {{ activeProfiles.length }} razones sociales
-                            </button>
-                            <button @click="mergePayments" class="mt-1 w-full text-xs text-gray-400 hover:text-gray-600">Volver a juntar los pagos repartidos</button>
-                        </template>
-                        <p v-if="$page.props.errors.split" class="text-xs text-rose-600 mt-2">{{ $page.props.errors.split }}</p>
+                        <BillingProfilesManager :client-id="contract.client.id" :profiles="billingProfiles" :sat-regimes="satRegimes" :cfdi-uses="cfdiUses"
+                            :contract-id="contract.id" :monthly-amount="Number(contract.monthly_amount)" :splittable="splittable" />
+                    </div>
+
+                    <div v-if="contract.client" class="bg-white rounded-lg shadow p-5">
+                        <ClientContactsManager :client-id="contract.client.id" :contacts="contacts" :profiles="billingProfiles" />
                     </div>
 
                     <div class="bg-amber-50 border border-amber-200 rounded-lg p-5 text-center">
@@ -606,59 +603,9 @@ const paymentReceiptUrl = (p) => route('payments.receipt', p.id);
                 </div>
             </form>
         </Modal>
-        <!-- Modal razón social -->
-        <Modal :show="profileModal" @close="profileModal = false" max-width="lg">
-            <form @submit.prevent="saveProfile" class="p-6 space-y-3">
-                <h3 class="font-semibold text-lg">{{ editingProfile ? 'Editar razón social' : 'Nueva razón social que factura' }}</h3>
-                <div class="grid grid-cols-2 gap-3">
-                    <div>
-                        <label class="block text-xs font-medium text-gray-600">Nombre corto</label>
-                        <input v-model="profileForm.name" placeholder="Kandado Operativo" class="mt-1 w-full rounded border-gray-300 text-sm" />
-                    </div>
-                    <div>
-                        <label class="block text-xs font-medium text-gray-600">Su parte por mensualidad (antes de IVA)</label>
-                        <input v-model="profileForm.share_amount" type="number" step="0.01" min="0" placeholder="7000" class="mt-1 w-full rounded border-gray-300 text-sm" />
-                    </div>
-                </div>
-                <div>
-                    <label class="block text-xs font-medium text-gray-600">Razón social (como en su constancia, sin «SA de CV»)</label>
-                    <input v-model="profileForm.legal_name" class="mt-1 w-full rounded border-gray-300 text-sm" />
-                </div>
-                <div class="grid grid-cols-2 gap-3">
-                    <div>
-                        <label class="block text-xs font-medium text-gray-600">RFC</label>
-                        <input v-model="profileForm.rfc" maxlength="13" class="mt-1 w-full rounded border-gray-300 text-sm uppercase" />
-                    </div>
-                    <div>
-                        <label class="block text-xs font-medium text-gray-600">CP fiscal</label>
-                        <input v-model="profileForm.tax_zip_code" maxlength="5" class="mt-1 w-full rounded border-gray-300 text-sm" />
-                    </div>
-                </div>
-                <div class="grid grid-cols-2 gap-3">
-                    <div>
-                        <label class="block text-xs font-medium text-gray-600">Régimen fiscal</label>
-                        <select v-model="profileForm.tax_regime" class="mt-1 w-full rounded border-gray-300 text-sm">
-                            <option v-for="(r, code) in satRegimes" :key="code" :value="code">{{ code }} — {{ r.label }}</option>
-                        </select>
-                    </div>
-                    <div>
-                        <label class="block text-xs font-medium text-gray-600">Uso de CFDI</label>
-                        <select v-model="profileForm.cfdi_use" class="mt-1 w-full rounded border-gray-300 text-sm">
-                            <option v-for="(label, code) in cfdiUses" :key="code" :value="code">{{ code }} — {{ label }}</option>
-                        </select>
-                    </div>
-                </div>
-                <div>
-                    <label class="block text-xs font-medium text-gray-600">Correo para su factura</label>
-                    <input v-model="profileForm.email" type="email" class="mt-1 w-full rounded border-gray-300 text-sm" />
-                </div>
-                <label class="flex items-center gap-2 text-sm"><input type="checkbox" v-model="profileForm.is_active" class="rounded" /> Activa</label>
-                <p v-for="(e, k) in profileForm.errors" :key="k" class="text-xs text-rose-600">{{ e }}</p>
-                <div class="flex justify-end gap-2 pt-2">
-                    <button type="button" @click="profileModal = false" class="px-4 py-2 text-sm text-gray-600">Cancelar</button>
-                    <button type="submit" :disabled="profileForm.processing" class="px-4 py-2 rounded bg-[#264ab3] text-white text-sm">Guardar</button>
-                </div>
-            </form>
-        </Modal>
+        <SendDocumentModal :show="!!sending" @close="sending = null"
+            :heading="sending?.heading" :action="sending?.action" :kind="sending?.kind" :address-book="addressBook"
+            :billing-profile-id="sending?.profileId" :subject="sending?.subject" :message="sending?.message"
+            :with-xml="sending?.withXml" :receipt="sending?.receipt ?? null" :history="sending?.history ?? []" />
     </AuthenticatedLayout>
 </template>

@@ -4,6 +4,8 @@ const { fmt: _fmt } = useMoney();
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
 import { Head, Link, useForm } from '@inertiajs/vue3';
 import TextInput from '@/Components/TextInput.vue';
+import BillingProfilesManager from '@/Components/BillingProfilesManager.vue';
+import ClientContactsManager from '@/Components/ClientContactsManager.vue';
 import InputLabel from '@/Components/InputLabel.vue';
 import InputError from '@/Components/InputError.vue';
 import Modal from '@/Components/Modal.vue';
@@ -25,6 +27,14 @@ const props = defineProps({
         default: () => []
     },
     fiscalEntities: {
+        type: Array,
+        default: () => []
+    },
+    billingProfiles: {
+        type: Array,
+        default: () => []
+    },
+    contacts: {
         type: Array,
         default: () => []
     },
@@ -531,6 +541,15 @@ const monthlyNetMargin = computed(() => totalMonthlyIncome.value - totalMonthlyC
                                 <InputError class="mt-2" :message="form.errors.cfdi_use" />
                             </div>
                         </div>
+                    </div>
+
+                    <!-- 1.2 Razones sociales que facturan (clientes con varias empresas) -->
+                    <div v-if="$page.props.auth.user.is_admin || $page.props.auth.user.permissions?.includes('Registrar Pagos')" class="card bg-white dark:bg-zinc-900 shadow-sm sm:rounded-lg border border-gray-100 dark:border-zinc-800 p-6">
+                        <BillingProfilesManager :client-id="props.client.id" :profiles="props.billingProfiles" :sat-regimes="props.taxRegimes" :cfdi-uses="props.cfdiUses" />
+                        <div class="border-t border-gray-100 dark:border-zinc-800 mt-5 pt-5">
+                            <ClientContactsManager :client-id="props.client.id" :contacts="props.contacts" :profiles="props.billingProfiles" />
+                        </div>
+                        <p class="text-xs text-gray-400 mt-3">Los cambios aquí se guardan al momento; no necesitas «Guardar» del cliente. Para repartir las mensualidades de un contrato, ábrelo en Cobranza.</p>
                     </div>
 
                     <!-- 7. Costos Internos y Rentabilidad (Nuevo Módulo) -->

@@ -456,6 +456,8 @@ class ClientController extends Controller implements HasMiddleware
             'taxRegimes'         => config('sat.tax_regimes'),
             'cfdiUses'           => config('sat.cfdi_uses'),
             'fiscalEntities'     => \App\Models\FiscalEntity::where('is_active', true)->orderBy('name')->get(['id', 'name', 'rfc', 'tax_regime']),
+            'billingProfiles'    => \App\Http\Controllers\BillingProfileController::forClient($client),
+            'contacts'           => $client->contacts()->orderBy('id')->get(),
             'signatureTemplates' => \App\Models\SignatureTemplate::where('is_active', true)->get(['id', 'name', 'fields', 'is_private']),
             'signatureUsage'     => app(\App\Services\Signatures\SignatureUsage::class)->forClient($client),
         ]);

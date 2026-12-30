@@ -98,6 +98,12 @@ class Client extends Model
     ];
 
     /** The primary (legacy) single user linked to this client via clients.user_id */
+    /** Las personas que reciben sus facturas y recibos. */
+    public function contacts(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(ClientContact::class);
+    }
+
     /** Las razones sociales con que factura y paga, cuando tiene varias. */
     public function billingProfiles(): \Illuminate\Database\Eloquent\Relations\HasMany
     {

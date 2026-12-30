@@ -364,7 +364,7 @@ class FinanceController extends Controller implements HasMiddleware
 
     public function sendReceipt(Request $request, Client $client)
     {
-        if (!$client->email) {
+        if (! \App\Models\ClientContact::receiptRecipientsFor($client)) {
             return back()->with('error', 'El cliente no tiene un correo electrónico configurado para enviar el recibo.');
         }
 
@@ -428,7 +428,8 @@ class FinanceController extends Controller implements HasMiddleware
         $pdfContent = \Barryvdh\DomPDF\Facade\Pdf::loadView('pdf.receipt', $receiptData)->output();
 
         try {
-            \Illuminate\Support\Facades\Mail::to($client->email)
+            // Al correo del cliente y a sus contactos que reciben recibos.
+            \Illuminate\Support\Facades\Mail::to(\App\Models\ClientContact::receiptRecipientsFor($client))
                 ->cc('ventas@lunavalos.com')
                 ->send(new \App\Mail\RenewalReceiptMail(
                     $client,
@@ -449,7 +450,7 @@ class FinanceController extends Controller implements HasMiddleware
                     ->update(['renewal_email_sent_at' => now()]);
             }
 
-            return back()->with('message', '¡Recibo enviado a ' . $client->email . ' con éxito!');
+            return back()->with('message', '¡Recibo enviado a ' . implode(', ', \App\Models\ClientContact::receiptRecipientsFor($client)) . ' con éxito!');
         } catch (\Exception $e) {
             return back()->with('error', 'Fallo de conexión SMTP o al enviar: ' . $e->getMessage());
         }

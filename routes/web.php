@@ -118,6 +118,16 @@ Route::middleware('auth')->group(function () {
     Route::post('clients/{client}/billing-profiles',        [\App\Http\Controllers\BillingProfileController::class, 'store'])->name('billing-profiles.store');
     Route::put('billing-profiles/{profile}',                [\App\Http\Controllers\BillingProfileController::class, 'update'])->name('billing-profiles.update');
     Route::delete('billing-profiles/{profile}',             [\App\Http\Controllers\BillingProfileController::class, 'destroy'])->name('billing-profiles.destroy');
+    Route::post('billing-profiles/{profile}/toggle',        [\App\Http\Controllers\BillingProfileController::class, 'toggle'])->name('billing-profiles.toggle');
+    Route::post('clients/{client}/billing-profiles/resplit', [\App\Http\Controllers\BillingProfileController::class, 'resplit'])->name('billing-profiles.resplit');
+
+    // Contactos que reciben facturas y recibos, y envío por correo a varios destinatarios
+    Route::post('clients/{client}/contacts',                [\App\Http\Controllers\ClientContactController::class, 'store'])->name('client-contacts.store');
+    Route::put('client-contacts/{contact}',                 [\App\Http\Controllers\ClientContactController::class, 'update'])->name('client-contacts.update');
+    Route::delete('client-contacts/{contact}',              [\App\Http\Controllers\ClientContactController::class, 'destroy'])->name('client-contacts.destroy');
+    Route::post('invoices/{invoice}/send',                  [\App\Http\Controllers\BillingMailController::class, 'sendInvoice'])->name('invoices.send');
+    Route::post('complements/{complement}/send',            [\App\Http\Controllers\BillingMailController::class, 'sendComplement'])->name('complements.send');
+    Route::post('payments/{payment}/send-receipt',          [\App\Http\Controllers\BillingMailController::class, 'sendReceipt'])->name('payments.send-receipt');
     Route::post('contracts/{contract}/payments/split',      [\App\Http\Controllers\BillingProfileController::class, 'split'])->name('contracts.payments.split');
     Route::post('contracts/{contract}/payments/merge',      [\App\Http\Controllers\BillingProfileController::class, 'merge'])->name('contracts.payments.merge');
 
